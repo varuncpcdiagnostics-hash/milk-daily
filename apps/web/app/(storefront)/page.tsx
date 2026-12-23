@@ -20,6 +20,7 @@ import {
   Snowflake,
   Sparkles,
   UserCheck,
+  Wallet,
 } from 'lucide-react';
 
 const PILOT_PINS = [
@@ -27,6 +28,19 @@ const PILOT_PINS = [
   { pin: '600017', label: 'T. Nagar' },
   { pin: '600042', label: 'Velachery' },
 ];
+
+interface CustomerSub {
+  id: string;
+  state: string;
+  startDate: string;
+  sku: string;
+  productName: string;
+  packSize: number;
+  unit: string;
+  pricePaise: string;
+  frequency: string;
+  quantity: number;
+}
 
 export default function StorefrontHomePage() {
   const { locale, setLocale, tr } = useAppLocale();
@@ -43,10 +57,18 @@ export default function StorefrontHomePage() {
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [catalogError, setCatalogError] = useState<string | null>(null);
 
-  // Plan preview modal
+  // Customer signed-in data
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [mySubs, setMySubs] = useState<CustomerSub[]>([]);
+  const [walletBalancePaise, setWalletBalancePaise] = useState<string | null>(null);
+  const [showPlansDrawer, setShowPlansDrawer] = useState(false);
+
+  // Plan preview & subscribe modal
   const [previewProduct, setPreviewProduct] = useState<ProductDto | null>(null);
   const [planFrequency, setPlanFrequency] = useState<'DAILY' | 'ALTERNATE'>('DAILY');
   const [packsPerDay, setPacksPerDay] = useState(1);
+  const [subMessage, setSubMessage] = useState<string | null>(null);
+  const [subBusy, setSubBusy] = useState(false);
 
   // Customer OTP login modal
   const [showOtpModal, setShowOtpModal] = useState(false);
@@ -54,19 +76,25 @@ export default function StorefrontHomePage() {
   const [challengeId, setChallengeId] = useState<string | null>(null);
   const [mockHint, setMockHint] = useState<string | null>(null);
   const [otpCode, setOtpCode] = useState('123456');
-  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
 
-  useEffect(() => {
-    fetch('/api/v1/me', { credentials: 'include' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json) => {
-        if (json?.data) setAuthUser(json.data);
-      })
-      .catch(() => null);
+  async function refreshCustomerState() {
+    const meRes = await fetch('/api/v1/me', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null));
+    if (!meRes?.data) return;
+    setAuthUser(meRes.data);
+    if (meRes.data.customerId) {
+      const [subsRes, walletRes] = await Promise.all([
+        fetch('/api/v1/subscriptions', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/v1/wallet', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)),
+      ]);
+      if (subsRes?.data) setMySubs(subsRes.data);
+      if (walletRes?.data) setWalletBalancePaise(walletRes.data.balancePaise);
+    }
+  }
 
-    // Pre-populate default pilot PIN serviceability on first load
+  useEffect(() => {
+    refreshCustomerState().catch(() => null);
     fetch('/api/v1/serviceability?pin=600024')
       .then((r) => (r.ok ? r.json() : null))
       .then((json) => {
@@ -179,7 +207,7 @@ export default function StorefrontHomePage() {
       if (!res.ok) {
         setAuthError(tr(json?.error?.messageKey ?? 'error.unauthorized'));
       } else {
-        setAuthUser(json.data.user);
+        await refreshCustomerState();
         setShowOtpModal(false);
       }
     } catch {
@@ -189,9 +217,45 @@ export default function StorefrontHomePage() {
     }
   }
 
+  async function handleCreateSubscription() {
+    const variant = previewProduct?.variants[0];
+    if (!variant) return;
+    if (!authUser?.customerId) {
+      setPreviewProduct(null);
+      setShowOtpModal(true);
+      return;
+    }
+    setSubBusy(true);
+    setSubMessage(null);
+    try {
+      const res = await fetch('/api/v1/subscriptions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          variantId: variant.id,
+          frequency: planFrequency,
+          quantity: packsPerDay,
+          pin,
+        }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        setSubMessage(`Subscription active starting ${json.data.startDate}`);
+        await refreshCustomerState();
+      } else {
+        setSubMessage(tr(json?.error?.messageKey ?? 'error.validation'));
+      }
+    } finally {
+      setSubBusy(false);
+    }
+  }
+
   async function handleLogout() {
     await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
     setAuthUser(null);
+    setMySubs([]);
+    setWalletBalancePaise(null);
     setChallengeId(null);
   }
 
@@ -211,10 +275,10 @@ export default function StorefrontHomePage() {
   }, [previewProduct, planFrequency, packsPerDay]);
 
   return (
-    <div className="min-h-screen bg-[#F7FAF4] pb-20 text-[#20352B] md:pb-8">
+    <div className="min-h-screen pb-24 text-[#20352B] md:pb-8">
       {/* Top Bar */}
-      <header className="sticky top-0 z-20 border-b border-[#286344]/10 bg-white/92 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+      <header className="sticky top-0 z-20 border-b border-[#286344]/10 bg-white/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2.5 px-4 py-3">
           <div className="flex items-center gap-3">
             <BrandMark />
             <div>
@@ -222,16 +286,26 @@ export default function StorefrontHomePage() {
                 <span className="text-base font-bold tracking-tight text-[#286344]">
                   {tr('brand.name')}
                 </span>
-                <span className="hidden rounded-full bg-[#F5C66B]/35 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#20352B] sm:inline-flex">
+                <span className="hidden rounded-full bg-[#F5C66B]/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#20352B] sm:inline-flex">
                   Chennai Pilot
                 </span>
               </div>
-              <div className="text-xs text-[#20352B]/65">{tr('brand.tagline')}</div>
+              <div className="hidden text-xs text-[#20352B]/65 sm:block">{tr('brand.tagline')}</div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <LanguageSwitcher locale={locale} onChange={setLocale} />
+            {authUser?.customerId && (
+              <Button
+                variant="outline"
+                onClick={() => setShowPlansDrawer(true)}
+                className="min-h-[38px] px-3 py-1 text-xs"
+              >
+                <Wallet className="h-3.5 w-3.5 text-[#286344]" />
+                {walletBalancePaise !== null ? formatInrPaise(walletBalancePaise, locale) : tr('nav.subscriptions')}
+              </Button>
+            )}
             <Link
               href="/admin"
               className="hidden min-h-[40px] items-center gap-1.5 rounded-xl border border-[#286344]/20 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#286344] transition hover:border-[#286344]/40 hover:bg-[#F7FAF4] sm:inline-flex"
@@ -241,7 +315,7 @@ export default function StorefrontHomePage() {
             </Link>
             {authUser ? (
               <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#8DBF67]/25 px-3 py-1.5 text-xs font-semibold text-[#20352B]">
+                <span className="hidden items-center gap-1.5 rounded-full bg-[#8DBF67]/25 px-3 py-1.5 text-xs font-semibold text-[#20352B] sm:inline-flex">
                   <UserCheck className="h-3.5 w-3.5 text-[#286344]" />
                   {authUser.name ?? authUser.phoneE164}
                 </span>
@@ -250,7 +324,7 @@ export default function StorefrontHomePage() {
                 </Button>
               </div>
             ) : (
-              <Button onClick={() => setShowOtpModal(true)} className="min-h-[40px] px-4">
+              <Button onClick={() => setShowOtpModal(true)} className="min-h-[40px] px-3.5 text-xs sm:text-sm">
                 <Smartphone className="h-4 w-4" />
                 {tr('action.login')}
               </Button>
@@ -259,26 +333,39 @@ export default function StorefrontHomePage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-10 px-4 pt-6 sm:pt-8">
-        {/* Hero + Serviceability */}
-        <section className="relative overflow-hidden rounded-3xl border border-[#286344]/12 bg-white p-6 shadow-sm sm:p-8 lg:p-10">
-          <div className="grid items-center gap-8 lg:grid-cols-12">
-            <div className="space-y-5 lg:col-span-7">
-              <div className="flex flex-wrap items-center gap-2">
+      <main className="mx-auto max-w-6xl space-y-8 px-4 pt-5 sm:space-y-10 sm:pt-8">
+        {/* Radiant Hero with Original Background Image */}
+        <section className="relative overflow-hidden rounded-3xl border border-[#286344]/15 bg-[#286344] shadow-lg">
+          {/* Background Photo + Radiant Gradient Overlay */}
+          <div
+            className="pointer-events-none absolute inset-0 bg-cover bg-center"
+            style={{ backgroundImage: "url('/images/hero-dairy-bg.jpg')" }}
+          />
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(125deg, rgba(255,255,255,0.95) 0%, rgba(247,250,244,0.91) 52%, rgba(40,99,68,0.68) 100%)',
+            }}
+          />
+
+          <div className="relative grid items-center gap-6 p-5 sm:p-8 lg:grid-cols-12 lg:p-10">
+            <div className="space-y-4 sm:space-y-5 lg:col-span-7">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                 <StatusChip label={tr('storefront.coldChain')} tone="green" />
                 <StatusChip label={tr('storefront.cutoffBadge')} tone="amber" />
                 <StatusChip label={tr('storefront.morningSlot')} tone="neutral" />
               </div>
 
-              <h1 className="text-3xl font-extrabold tracking-tight text-[#20352B] sm:text-4xl">
+              <h1 className="text-2xl font-extrabold tracking-tight text-[#20352B] sm:text-4xl">
                 {tr('storefront.heroTitle')}
               </h1>
-              <p className="max-w-xl text-sm leading-relaxed text-[#20352B]/75 sm:text-base">
+              <p className="max-w-xl text-sm leading-relaxed text-[#20352B]/80 sm:text-base">
                 {tr('storefront.heroSubtitle')}
               </p>
 
               {/* Serviceability Check Card */}
-              <div className="rounded-2xl border border-[#286344]/12 bg-[#F7FAF4] p-4 sm:p-5">
+              <div className="rounded-2xl border border-[#286344]/15 bg-white/90 p-4 shadow-sm backdrop-blur-sm sm:p-5">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <h2 className="flex items-center gap-2 text-sm font-bold text-[#286344]">
                     <MapPin className="h-4 w-4" />
@@ -291,10 +378,10 @@ export default function StorefrontHomePage() {
                         key={p.pin}
                         type="button"
                         onClick={() => runPinCheck(p.pin)}
-                        className={`cursor-pointer rounded-full px-2.5 py-0.5 font-semibold transition ${
+                        className={`cursor-pointer rounded-full px-2.5 py-1 font-semibold transition ${
                           pin === p.pin
                             ? 'bg-[#286344] text-white'
-                            : 'bg-white text-[#286344] ring-1 ring-[#286344]/20 hover:bg-[#8DBF67]/20'
+                            : 'bg-[#F7FAF4] text-[#286344] ring-1 ring-[#286344]/20 hover:bg-[#8DBF67]/25'
                         }`}
                       >
                         {p.pin} · {p.label}
@@ -324,7 +411,7 @@ export default function StorefrontHomePage() {
                   <div
                     className={`mt-3 flex items-start gap-2.5 rounded-xl border p-3 text-xs leading-relaxed ${
                       serviceability.serviceable
-                        ? 'border-[#8DBF67]/50 bg-[#8DBF67]/18 text-[#20352B]'
+                        ? 'border-[#8DBF67]/50 bg-[#8DBF67]/20 text-[#20352B]'
                         : 'border-[#F5C66B]/60 bg-[#F5C66B]/25 text-[#20352B]'
                     }`}
                   >
@@ -343,29 +430,60 @@ export default function StorefrontHomePage() {
                 )}
               </div>
 
-              <p className="text-xs text-[#20352B]/60">{tr('serviceability.notice')}</p>
+              <p className="text-xs text-[#20352B]/65">{tr('serviceability.notice')}</p>
             </div>
 
-            <div className="flex flex-col items-center justify-center gap-4 lg:col-span-5">
-              <HeroDairyArtwork />
-              <div className="grid w-full max-w-[340px] grid-cols-3 gap-2 text-center">
-                <div className="rounded-2xl border border-[#286344]/10 bg-[#F7FAF4] p-2.5">
+            <div className="flex flex-col items-center justify-center gap-3.5 lg:col-span-5">
+              <div className="rounded-3xl border border-white/40 bg-white/85 p-3 shadow-lg backdrop-blur-md">
+                <HeroDairyArtwork />
+              </div>
+              <div className="grid w-full max-w-[360px] grid-cols-3 gap-2 text-center">
+                <div className="rounded-2xl border border-white/40 bg-white/85 p-2.5 shadow-xs backdrop-blur-sm">
                   <Snowflake className="mx-auto h-4 w-4 text-[#286344]" />
                   <div className="mt-1 text-[11px] font-bold">4°C</div>
                   <div className="text-[10px] text-[#20352B]/65">Chilled</div>
                 </div>
-                <div className="rounded-2xl border border-[#286344]/10 bg-[#F7FAF4] p-2.5">
+                <div className="rounded-2xl border border-white/40 bg-white/85 p-2.5 shadow-xs backdrop-blur-sm">
                   <Clock className="mx-auto h-4 w-4 text-[#286344]" />
                   <div className="mt-1 text-[11px] font-bold">21:00</div>
                   <div className="text-[10px] text-[#20352B]/65">IST Cutoff</div>
                 </div>
-                <div className="rounded-2xl border border-[#286344]/10 bg-[#F7FAF4] p-2.5">
+                <div className="rounded-2xl border border-white/40 bg-white/85 p-2.5 shadow-xs backdrop-blur-sm">
                   <CalendarDays className="mx-auto h-4 w-4 text-[#286344]" />
                   <div className="mt-1 text-[11px] font-bold">30 Days</div>
                   <div className="text-[10px] text-[#20352B]/65">Flexible</div>
                 </div>
               </div>
             </div>
+          </div>
+        </section>
+
+        {/* Radiant Pasture Highlight Banner */}
+        <section className="relative overflow-hidden rounded-3xl bg-radiant-sunrise p-5 text-white shadow-md sm:p-6">
+          <div
+            className="pointer-events-none absolute inset-0 bg-cover bg-center opacity-25 mix-blend-overlay"
+            style={{ backgroundImage: "url('/images/pasture-card-bg.jpg')" }}
+          />
+          <div className="relative flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="space-y-1">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#F5C66B]">
+                Tamil Nadu & Kerala Expansion-Ready
+              </div>
+              <h2 className="text-lg font-extrabold sm:text-xl">
+                Daily, Alternate-Day & Custom Weekday Milk Subscriptions
+              </h2>
+              <p className="text-xs text-white/85">
+                Pause before 21:00 IST, manage bottle returns, and switch effortlessly between English, Tamil, and Malayalam.
+              </p>
+            </div>
+            <Button
+              variant="secondary"
+              onClick={() => (authUser ? setShowPlansDrawer(true) : setShowOtpModal(true))}
+              className="shrink-0"
+            >
+              <CalendarDays className="h-4 w-4" />
+              {authUser ? `${tr('nav.subscriptions')} (${mySubs.length})` : tr('action.login')}
+            </Button>
           </div>
         </section>
 
@@ -392,11 +510,11 @@ export default function StorefrontHomePage() {
             </div>
           </div>
 
-          <div className="flex gap-2 overflow-x-auto pb-1">
+          <div className="flex snap-x gap-2 overflow-x-auto pb-1">
             <button
               type="button"
               onClick={() => setSelectedCategory('')}
-              className={`min-h-[40px] shrink-0 cursor-pointer rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+              className={`min-h-[40px] shrink-0 snap-start cursor-pointer rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                 selectedCategory === ''
                   ? 'bg-[#286344] text-white shadow-xs'
                   : 'border border-[#286344]/15 bg-white text-[#20352B] hover:border-[#286344]/35 hover:bg-[#8DBF67]/15'
@@ -409,7 +527,7 @@ export default function StorefrontHomePage() {
                 key={cat.id}
                 type="button"
                 onClick={() => setSelectedCategory(cat.slug)}
-                className={`min-h-[40px] shrink-0 cursor-pointer rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                className={`min-h-[40px] shrink-0 snap-start cursor-pointer rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                   selectedCategory === cat.slug
                     ? 'bg-[#286344] text-white shadow-xs'
                     : 'border border-[#286344]/15 bg-white text-[#20352B] hover:border-[#286344]/35 hover:bg-[#8DBF67]/15'
@@ -422,7 +540,7 @@ export default function StorefrontHomePage() {
 
           {/* Products Grid */}
           {loadingCatalog ? (
-            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {[1, 2, 3, 4, 5, 6].map((idx) => (
                 <div key={idx} className="h-80 animate-pulse rounded-3xl bg-white p-5 shadow-2xs" />
               ))}
@@ -439,13 +557,13 @@ export default function StorefrontHomePage() {
               {tr('storefront.empty')}
             </div>
           ) : (
-            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3">
               {filteredProducts.map((product) => {
                 const variant = product.variants[0];
                 return (
                   <article
                     key={product.id}
-                    className="group flex flex-col justify-between rounded-3xl border border-[#286344]/12 bg-white p-4 shadow-2xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#286344]/35 hover:shadow-md"
+                    className="bg-radiant-warm group flex flex-col justify-between rounded-3xl border border-[#286344]/12 p-4 shadow-2xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#286344]/35 hover:shadow-md"
                   >
                     <div className="space-y-3">
                       <ProductArtwork slug={product.slug} />
@@ -455,7 +573,7 @@ export default function StorefrontHomePage() {
                           {product.name}
                         </h3>
                         {variant && (
-                          <span className="shrink-0 rounded-full bg-[#F7FAF4] px-2.5 py-1 text-xs font-bold text-[#286344] ring-1 ring-[#286344]/15">
+                          <span className="shrink-0 rounded-full bg-white px-2.5 py-1 text-xs font-bold text-[#286344] ring-1 ring-[#286344]/15">
                             {tr('storefront.packUnit', {
                               packSize: variant.packSize,
                               unit: variant.unit,
@@ -465,7 +583,7 @@ export default function StorefrontHomePage() {
                       </div>
 
                       {product.description && (
-                        <p className="line-clamp-2 text-xs leading-relaxed text-[#20352B]/70">
+                        <p className="line-clamp-2 text-xs leading-relaxed text-[#20352B]/75">
                           {product.description}
                         </p>
                       )}
@@ -497,15 +615,16 @@ export default function StorefrontHomePage() {
                         <div className="text-[11px] text-[#20352B]/55">{tr('storefront.perPack')}</div>
                       </div>
                       <Button
-                        variant="secondary"
-                        className="min-h-[40px] px-3.5 py-1.5 text-xs"
+                        variant="primary"
+                        className="min-h-[42px] px-4 py-1.5 text-xs"
                         onClick={() => {
                           setPreviewProduct(product);
                           setPacksPerDay(1);
+                          setSubMessage(null);
                         }}
                       >
                         <Sparkles className="h-3.5 w-3.5" />
-                        {tr('storefront.planPreview')}
+                        {tr('action.subscribe')}
                       </Button>
                     </div>
                   </article>
@@ -516,7 +635,7 @@ export default function StorefrontHomePage() {
         </section>
 
         {/* Footer */}
-        <footer className="rounded-3xl border border-[#286344]/10 bg-white px-6 py-5 text-xs text-[#20352B]/70">
+        <footer className="rounded-3xl border border-[#286344]/10 bg-white/90 px-6 py-5 text-xs text-[#20352B]/70 backdrop-blur">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <strong className="text-[#286344]">{tr('brand.name')}</strong> — {tr('serviceability.notice')}
@@ -534,47 +653,47 @@ export default function StorefrontHomePage() {
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed right-0 bottom-0 left-0 z-20 flex items-center justify-around border-t border-[#286344]/15 bg-white/95 py-1.5 backdrop-blur md:hidden"
+        className="fixed right-0 bottom-0 left-0 z-20 flex items-center justify-around border-t border-[#286344]/15 bg-white/95 py-1.5 shadow-lg backdrop-blur-md md:hidden"
       >
         <a
           href="#"
-          className="flex min-h-[44px] flex-col items-center justify-center px-3 text-[11px] font-semibold text-[#286344]"
+          className="flex min-h-[46px] flex-col items-center justify-center px-3 text-[11px] font-semibold text-[#286344]"
         >
           <Home className="h-4 w-4" />
           <span>{tr('nav.home')}</span>
         </a>
         <a
           href="#catalogue"
-          className="flex min-h-[44px] flex-col items-center justify-center px-3 text-[11px] font-semibold text-[#20352B]/75"
+          className="flex min-h-[46px] flex-col items-center justify-center px-3 text-[11px] font-semibold text-[#20352B]/75"
         >
           <LayoutGrid className="h-4 w-4" />
           <span>{tr('nav.catalogue')}</span>
         </a>
+        <button
+          type="button"
+          onClick={() => (authUser ? setShowPlansDrawer(true) : setShowOtpModal(true))}
+          className="flex min-h-[46px] flex-col items-center justify-center px-3 text-[11px] font-semibold text-[#20352B]/75"
+        >
+          <CalendarDays className="h-4 w-4" />
+          <span>{tr('nav.subscriptions')}</span>
+        </button>
         <Link
           href="/admin"
-          className="flex min-h-[44px] flex-col items-center justify-center px-3 text-[11px] font-semibold text-[#20352B]/75"
+          className="flex min-h-[46px] flex-col items-center justify-center px-3 text-[11px] font-semibold text-[#20352B]/75"
         >
           <ShieldCheck className="h-4 w-4" />
           <span>Admin</span>
         </Link>
-        <button
-          type="button"
-          onClick={() => setShowOtpModal(true)}
-          className="flex min-h-[44px] flex-col items-center justify-center px-3 text-[11px] font-semibold text-[#20352B]/75"
-        >
-          <Smartphone className="h-4 w-4" />
-          <span>{authUser ? tr('nav.profile') : tr('action.login')}</span>
-        </button>
       </nav>
 
-      {/* 30-Day Subscription Plan Preview Modal */}
+      {/* Subscription Plan & Create Modal */}
       {previewProduct && (
         <div
-          className="fixed inset-0 z-30 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-30 flex items-end justify-center bg-black/45 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md space-y-5 rounded-3xl bg-white p-6 shadow-2xl">
+          <div className="w-full max-w-md space-y-5 rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="text-xs font-bold uppercase tracking-wider text-[#286344]">
@@ -652,11 +771,56 @@ export default function StorefrontHomePage() {
               </div>
             )}
 
-            <p className="text-xs text-[#20352B]/65">{tr('storefront.phase2CheckoutNote')}</p>
+            {subMessage && (
+              <div className="rounded-xl bg-[#8DBF67]/25 p-3 text-xs font-bold text-[#20352B]">
+                {subMessage}
+              </div>
+            )}
 
-            <Button onClick={() => setPreviewProduct(null)} className="w-full">
-              Close preview
+            <Button onClick={handleCreateSubscription} disabled={subBusy} className="w-full">
+              {authUser?.customerId ? (subBusy ? 'Activating...' : tr('action.subscribe')) : tr('action.login')}
             </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Customer Subscriptions & Wallet Drawer */}
+      {showPlansDrawer && (
+        <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/45 p-0 backdrop-blur-xs sm:items-center sm:p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-lg space-y-4 rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-[#286344]">{tr('nav.subscriptions')}</h2>
+              <button
+                type="button"
+                onClick={() => setShowPlansDrawer(false)}
+                className="min-h-[36px] min-w-[36px] rounded-xl text-sm text-[#20352B]/60 hover:bg-[#F7FAF4]"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="rounded-2xl bg-radiant-sunrise p-4 text-white">
+              <div className="text-xs text-white/80">{tr('nav.wallet')}</div>
+              <div className="tabular-nums text-2xl font-extrabold">
+                {walletBalancePaise !== null ? formatInrPaise(walletBalancePaise, locale) : '—'}
+              </div>
+            </div>
+            {mySubs.length === 0 ? (
+              <p className="text-xs text-[#20352B]/70">No active subscriptions yet. Pick any dairy item below to subscribe.</p>
+            ) : (
+              <ul className="max-h-64 space-y-2 overflow-y-auto">
+                {mySubs.map((s) => (
+                  <li key={s.id} className="flex items-center justify-between rounded-2xl border border-[#286344]/12 bg-[#F7FAF4] p-3 text-xs">
+                    <div>
+                      <div className="font-bold text-[#20352B]">{s.productName}</div>
+                      <div className="text-[#20352B]/65">
+                        {s.frequency} · {s.quantity} pack(s) · From {s.startDate}
+                      </div>
+                    </div>
+                    <StatusChip label={s.state} tone={s.state === 'ACTIVE' ? 'green' : 'amber'} />
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       )}
@@ -664,11 +828,11 @@ export default function StorefrontHomePage() {
       {/* Customer OTP Login Modal */}
       {showOtpModal && (
         <div
-          className="fixed inset-0 z-30 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-30 flex items-end justify-center bg-black/45 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+          <div className="w-full max-w-md rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
             <div className="mb-4 flex items-center justify-between">
               <h2 className="text-lg font-bold text-[#286344]">{tr('auth.customerTitle')}</h2>
               <button

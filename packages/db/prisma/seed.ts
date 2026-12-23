@@ -859,6 +859,400 @@ async function main() {
     }
   }
 
+  // 7. Synthetic Operational Seed (Subscriptions, Orders, Procurement/QC/Stock, Routes, Finance, Marketing, Support)
+  const kodamHubId = hubMap.get('HUB-KODAMBAKKAM')!;
+  const tnagarHubId = hubMap.get('HUB-TNAGAR')!;
+  const cowMilkVariant = await prisma.productVariant.findUniqueOrThrow({
+    where: { orgId_sku: { orgId: org.id, sku: 'NILA-COW-500' } },
+  });
+  const curdVariant = await prisma.productVariant.findUniqueOrThrow({
+    where: { orgId_sku: { orgId: org.id, sku: 'NILA-CURD-400' } },
+  });
+
+  const seededCustomers = await prisma.customer.findMany({
+    where: { orgId: org.id },
+    include: { addresses: true },
+    orderBy: { customerNo: 'asc' },
+  });
+
+  // Wallets for customers
+  for (const cust of seededCustomers) {
+    const wallet = await prisma.wallet.upsert({
+      where: { customerId: cust.id },
+      update: {},
+      create: {
+        customerId: cust.id,
+        balancePaise: cust.billingMode === 'PREPAID' ? 150000n : 0n,
+        reservedPaise: 0n,
+      },
+    });
+    if (cust.billingMode === 'PREPAID') {
+      await prisma.walletLedger.upsert({
+        where: { sourceKey: `seed-recharge:${cust.customerNo}` },
+        update: {},
+        create: {
+          walletId: wallet.id,
+          type: 'RECHARGE',
+          deltaBalance: 150000n,
+          deltaReserved: 0n,
+          sourceKey: `seed-recharge:${cust.customerNo}`,
+          referenceType: 'SEED',
+          referenceId: cust.id,
+        },
+      });
+    }
+  }
+
+  // Subscriptions & Sample Orders
+  const firstCustomer = seededCustomers[0];
+  const secondCustomer = seededCustomers[1];
+  if (firstCustomer && firstCustomer.addresses[0]) {
+    const existingSub = await prisma.subscription.findFirst({
+      where: { customerId: firstCustomer.id, variantId: cowMilkVariant.id },
+    });
+    if (!existingSub) {
+      await prisma.subscription.create({
+        data: {
+          orgId: org.id,
+          customerId: firstCustomer.id,
+          addressId: firstCustomer.addresses[0].id,
+          variantId: cowMilkVariant.id,
+          state: 'ACTIVE',
+          startDate: new Date('2026-12-20'),
+          billingMode: 'PREPAID',
+          schedules: {
+            create: {
+              effectiveFrom: new Date('2026-12-20'),
+              frequency: 'DAILY',
+              anchorDate: new Date('2026-12-20'),
+              weekdays: [],
+              quantity: 2,
+            },
+          },
+        },
+      });
+    }
+
+    const orderKey = `seed-order:${firstCustomer.customerNo}:2026-12-24`;
+    const sampleOrder = await prisma.order.upsert({
+      where: { groupingKey: orderKey },
+      update: {},
+      create: {
+        orgId: org.id,
+        customerId: firstCustomer.id,
+        addressId: firstCustomer.addresses[0].id,
+        hubId: kodamHubId,
+        serviceDate: new Date('2026-12-24'),
+        groupingKey: orderKey,
+        orderNo: 'ORD-CHN-20261224-001',
+        fulfillmentState: 'ALLOCATED',
+        paymentState: 'AUTHORIZED',
+        subtotalPaise: 6400n,
+        totalPaise: 6400n,
+        items: {
+          create: {
+            variantId: cowMilkVariant.id,
+            serviceDate: new Date('2026-12-24'),
+            sourceKey: `seed-item:${firstCustomer.customerNo}:2026-12-24`,
+            requestedQty: 2,
+            deliveredQty: 0,
+            unitPricePaise: 3200n,
+            totalPaise: 6400n,
+          },
+        },
+      },
+    });
+
+    // Delivery Agent, Route & Route Run
+    const riderUser = await prisma.user.findUnique({ where: { email: 'rider1@pilot.example' } });
+    if (riderUser) {
+      const agent = await prisma.deliveryAgent.upsert({
+        where: { userId: riderUser.id },
+        update: {},
+        create: {
+          userId: riderUser.id,
+          hubId: kodamHubId,
+          employeeCode: 'RIDER-CHN-01',
+          state: 'ACTIVE',
+        },
+      });
+      const route = await prisma.route.upsert({
+        where: { hubId_code: { hubId: kodamHubId, code: 'RTE-KODAM-A' } },
+        update: {},
+        create: {
+          orgId: org.id,
+          hubId: kodamHubId,
+          name: 'Kodambakkam Morning Loop A',
+          code: 'RTE-KODAM-A',
+          active: true,
+        },
+      });
+      const run = await prisma.routeRun.upsert({
+        where: {
+          routeId_serviceDate_runNo: {
+            routeId: route.id,
+            serviceDate: new Date('2026-12-24'),
+            runNo: 'RUN-001',
+          },
+        },
+        update: {},
+        create: {
+          routeId: route.id,
+          serviceDate: new Date('2026-12-24'),
+          runNo: 'RUN-001',
+          agentId: agent.id,
+          state: 'DISPATCHED',
+        },
+      });
+      await prisma.delivery.upsert({
+        where: { orderId: sampleOrder.id },
+        update: {},
+        create: {
+          runId: run.id,
+          orderId: sampleOrder.id,
+          stopSequence: 1,
+          state: 'PENDING',
+        },
+      });
+    }
+
+    // Invoice & Support Ticket
+    await prisma.invoice.upsert({
+      where: { orgId_invoiceNo: { orgId: org.id, invoiceNo: 'INV-CHN-2026-0001' } },
+      update: {},
+      create: {
+        orgId: org.id,
+        customerId: firstCustomer.id,
+        invoiceNo: 'INV-CHN-2026-0001',
+        periodStart: new Date('2026-12-01'),
+        periodEnd: new Date('2026-12-23'),
+        subtotalPaise: 64000n,
+        taxPaise: 0n,
+        discountPaise: 0n,
+        totalPaise: 64000n,
+        state: 'ISSUED',
+        dueDate: new Date('2026-12-31'),
+      },
+    });
+
+    const existingTicket = await prisma.ticket.findFirst({
+      where: { customerId: firstCustomer.id },
+    });
+    if (!existingTicket) {
+      await prisma.ticket.create({
+        data: {
+          orgId: org.id,
+          customerId: firstCustomer.id,
+          orderId: sampleOrder.id,
+          subject: 'Gate code note for early morning delivery',
+          category: 'OTHER',
+          priority: 'MEDIUM',
+          status: 'OPEN',
+        },
+      });
+    }
+  }
+
+  if (secondCustomer && secondCustomer.addresses[0]) {
+    const existingPaused = await prisma.subscription.findFirst({
+      where: { customerId: secondCustomer.id, variantId: curdVariant.id },
+    });
+    if (!existingPaused) {
+      await prisma.subscription.create({
+        data: {
+          orgId: org.id,
+          customerId: secondCustomer.id,
+          addressId: secondCustomer.addresses[0].id,
+          variantId: curdVariant.id,
+          state: 'PAUSED',
+          startDate: new Date('2026-12-15'),
+          billingMode: 'PREPAID',
+          schedules: {
+            create: {
+              effectiveFrom: new Date('2026-12-15'),
+              frequency: 'ALTERNATE',
+              anchorDate: new Date('2026-12-15'),
+              weekdays: [],
+              quantity: 1,
+            },
+          },
+          pauses: {
+            create: {
+              fromDate: new Date('2026-12-24'),
+              toDate: new Date('2026-12-27'),
+              reason: 'Out of station (demo)',
+            },
+          },
+        },
+      });
+    }
+  }
+
+  // Supplier, PO, StockBatch, QualityCheck, StockBalance
+  const supplier = await prisma.supplier.upsert({
+    where: { orgId_supplierCode: { orgId: org.id, supplierCode: 'SUP-KAVERI-DEMO' } },
+    update: {},
+    create: {
+      orgId: org.id,
+      name: 'Synthetic Kaveri Chilling Farm',
+      supplierCode: 'SUP-KAVERI-DEMO',
+      termsDays: 15,
+      licenseRef: 'FSSAI-DEMO-100234',
+      state: 'ACTIVE',
+    },
+  });
+
+  await prisma.purchaseOrder.upsert({
+    where: { orgId_poNo: { orgId: org.id, poNo: 'PO-CHN-2026-001' } },
+    update: {},
+    create: {
+      orgId: org.id,
+      supplierId: supplier.id,
+      hubId: kodamHubId,
+      poNo: 'PO-CHN-2026-001',
+      state: 'APPROVED',
+      totalPaise: 500000n,
+      expectedDate: new Date('2026-12-24'),
+      items: {
+        create: {
+          variantId: cowMilkVariant.id,
+          orderedQty: 200,
+          receivedQty: 200,
+          unitCostPaise: 2500n,
+        },
+      },
+    },
+  });
+
+  const batch = await prisma.stockBatch.upsert({
+    where: {
+      variantId_supplierId_lotNo: {
+        variantId: cowMilkVariant.id,
+        supplierId: supplier.id,
+        lotNo: 'LOT-20261223-A',
+      },
+    },
+    update: {},
+    create: {
+      orgId: org.id,
+      variantId: cowMilkVariant.id,
+      supplierId: supplier.id,
+      lotNo: 'LOT-20261223-A',
+      manufacturedOn: new Date('2026-12-23'),
+      expiresOn: new Date('2026-12-26'),
+      qualityState: 'RELEASED',
+      costPaise: 2500n,
+    },
+  });
+
+  const qcUser = await prisma.user.findUnique({ where: { email: 'qc@pilot.example' } });
+  if (qcUser) {
+    const existingQc = await prisma.qualityCheck.findFirst({ where: { batchId: batch.id } });
+    if (!existingQc) {
+      await prisma.qualityCheck.create({
+        data: {
+          batchId: batch.id,
+          checkedBy: qcUser.id,
+          fatPct: 4.3,
+          snfPct: 8.6,
+          temperatureC: 3.8,
+          method: 'Lactoscan + Methylene Blue',
+          result: 'PASS',
+          reviewedBy: qcUser.id,
+        },
+      });
+    }
+  }
+
+  await prisma.stockBalance.upsert({
+    where: { hubId_batchId: { hubId: kodamHubId, batchId: batch.id } },
+    update: {},
+    create: {
+      hubId: kodamHubId,
+      batchId: batch.id,
+      onHand: 200,
+      reserved: 2,
+    },
+  });
+
+  await prisma.stockBalance.upsert({
+    where: { hubId_batchId: { hubId: tnagarHubId, batchId: batch.id } },
+    update: {},
+    create: {
+      hubId: tnagarHubId,
+      batchId: batch.id,
+      onHand: 120,
+      reserved: 0,
+    },
+  });
+
+  // Chart of Accounts & Balanced Journal Entry
+  const cashAcc = await prisma.account.upsert({
+    where: { orgId_accountCode: { orgId: org.id, accountCode: '1010' } },
+    update: {},
+    create: { orgId: org.id, accountCode: '1010', name: 'Bank & Gateway Clearing', type: 'ASSET' },
+  });
+  const walletLiabAcc = await prisma.account.upsert({
+    where: { orgId_accountCode: { orgId: org.id, accountCode: '2100' } },
+    update: {},
+    create: { orgId: org.id, accountCode: '2100', name: 'Customer Prepaid Wallet Liability', type: 'LIABILITY' },
+  });
+
+  await prisma.journalEntry.upsert({
+    where: { sourceKey: 'seed-journal:2026-12-23-opening' },
+    update: {},
+    create: {
+      orgId: org.id,
+      journalNo: 'JRN-2026-0001',
+      postingDate: new Date('2026-12-23'),
+      description: 'Demo prepaid wallet recharge clearing',
+      sourceKey: 'seed-journal:2026-12-23-opening',
+      status: 'POSTED',
+      lines: {
+        create: [
+          { accountId: cashAcc.id, debitPaise: 300000n, creditPaise: 0n },
+          { accountId: walletLiabAcc.id, debitPaise: 0n, creditPaise: 300000n },
+        ],
+      },
+    },
+  });
+
+  // Marketing Coupon
+  await prisma.coupon.upsert({
+    where: { orgId_code: { orgId: org.id, code: 'MORNING10' } },
+    update: {},
+    create: {
+      orgId: org.id,
+      code: 'MORNING10',
+      type: 'PERCENT',
+      value: 10,
+      minOrderPaise: 5000n,
+      maxDiscountPaise: 5000n,
+      validFrom: new Date('2026-12-01'),
+      validUntil: new Date('2027-03-31'),
+      active: true,
+    },
+  });
+
+  // Organization Settings
+  await prisma.setting.upsert({
+    where: {
+      scopeType_scopeId_key: { scopeType: 'ORG', scopeId: org.id, key: 'pilot_policy' },
+    },
+    update: {},
+    create: {
+      orgId: org.id,
+      scopeType: 'ORG',
+      scopeId: org.id,
+      key: 'pilot_policy',
+      valueJson: {
+        defaultCutoffLocal: '21:00',
+        defaultDeliveryWindow: '05:30-07:30',
+        allowMonthlyCreditForApprovedOnly: true,
+      },
+    },
+  });
+
   console.log('Seed completed cleanly.');
 }
 

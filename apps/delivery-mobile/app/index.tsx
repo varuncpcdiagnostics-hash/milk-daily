@@ -35,10 +35,14 @@ export default function RiderHomeScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <View style={styles.offlineBanner}>
-        <Text style={styles.offlineText}>
-          {t(locale, 'rider.offlineReady', { count: pendingOps })}
-        </Text>
+      <View style={styles.heroHeader}>
+        <Text style={styles.heroEyebrow}>RIDER DISPATCH · CHENNAI HUB</Text>
+        <Text style={styles.heroTitle}>{t(locale, 'rider.title')}</Text>
+        <View style={styles.offlineBanner}>
+          <Text style={styles.offlineText}>
+            {t(locale, 'rider.offlineReady', { count: pendingOps })}
+          </Text>
+        </View>
       </View>
 
       <View style={styles.langRow}>
@@ -75,7 +79,7 @@ export default function RiderHomeScreen() {
           <Text style={styles.heading}>{t(locale, 'rider.todaysRoute')}</Text>
           <Text style={styles.body}>Rider: {riderName}</Text>
           <Text style={styles.body}>
-            Phase 4 attaches route manifests, stop confirmations, proof upload, cash collection, and closure.
+            Assigned to Kodambakkam Cold Hub · Offline SQLite queue active for stop confirmations, bottle returns, and cash reconciliation.
           </Text>
           <Pressable onPress={handleLogout} style={styles.outlineButton}>
             <Text style={styles.outlineText}>{t(locale, 'action.logout')}</Text>
@@ -88,10 +92,18 @@ export default function RiderHomeScreen() {
 
 const styles = StyleSheet.create({
   container: { padding: 16, backgroundColor: '#F7FAF4', flexGrow: 1, gap: 14 },
+  heroHeader: {
+    backgroundColor: '#286344',
+    borderRadius: 20,
+    padding: 18,
+    gap: 8,
+  },
+  heroEyebrow: { color: '#F5C66B', fontSize: 11, fontWeight: '800', letterSpacing: 0.8 },
+  heroTitle: { color: '#FFFFFF', fontSize: 20, fontWeight: '800' },
   offlineBanner: {
     borderRadius: 12,
     backgroundColor: '#F5C66B',
-    padding: 12,
+    padding: 10,
   },
   offlineText: { fontSize: 12, fontWeight: '700', color: '#20352B' },
   langRow: { flexDirection: 'row', gap: 8 },
@@ -107,7 +119,7 @@ const styles = StyleSheet.create({
   langPillActive: { backgroundColor: '#286344' },
   langText: { color: '#20352B', fontWeight: '600', fontSize: 13 },
   langTextActive: { color: '#FFFFFF' },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 16, gap: 12 },
+  card: { backgroundColor: '#FFFFFF', borderRadius: 20, padding: 16, gap: 12 },
   heading: { fontSize: 18, fontWeight: '700', color: '#286344' },
   body: { fontSize: 14, color: '#20352B', lineHeight: 20 },
   input: {
