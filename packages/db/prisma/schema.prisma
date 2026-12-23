@@ -67,6 +67,7 @@ model User {
   orgId        String     @map("org_id") @db.Uuid
   phoneE164    String     @unique @map("phone_e164")
   email        String?    @unique
+  staffCode    String?    @unique @map("staff_code")
   name         String?
   passwordHash String?    @map("password_hash")
   status       UserStatus @default(ACTIVE)

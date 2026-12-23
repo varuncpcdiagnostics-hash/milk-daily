@@ -65,9 +65,14 @@ export async function findUserWithRolesById(userId: string) {
 }
 
 export async function findUserForStaffLogin(identifier: string) {
+  const normalized = identifier.trim().toLowerCase();
   return prisma.user.findFirst({
     where: {
-      OR: [{ email: identifier.toLowerCase() }, { phoneE164: identifier }],
+      OR: [
+        { staffCode: normalized },
+        { email: normalized },
+        { phoneE164: identifier.trim() },
+      ],
     },
     include: {
       customer: { select: { id: true } },

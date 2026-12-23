@@ -24,7 +24,7 @@
   "auth.otpSend": "Send OTP",
   "auth.otpVerify": "Verify & sign in",
   "auth.otpHint": "Mock OTP in non-production: {code}",
-  "auth.identifierLabel": "Staff email or phone",
+  "auth.identifierLabel": "Staff ID, email, or phone",
   "auth.passwordLabel": "Password",
   "auth.mfaLabel": "MFA code (optional in pilot)",
   "serviceability.title": "Check delivery serviceability",

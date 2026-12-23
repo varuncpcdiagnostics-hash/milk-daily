@@ -278,19 +278,32 @@ async function main() {
     serviceAreaMap.set(h.pin, area.id);
   }
 
-  // 3. Synthetic Staff Accounts (password for local dev seed only: PilotDev!2026)
+  // 3. Synthetic Staff Accounts (non-production seed credentials)
   const devPasswordHash = hashPassword('PilotDev!2026');
+  const adminPasswordHash = hashPassword('admin123');
   const staffSeeds: Array<{
     phone: string;
     email: string;
+    staffCode?: string;
     name: string;
+    passwordHash?: string;
     roleCode: string;
     hubCode?: string;
     locale: Locale;
   }> = [
     {
+      phone: '+919000000000',
+      email: 'admin@pilot.example',
+      staffCode: 'admin',
+      name: 'Platform Admin',
+      passwordHash: adminPasswordHash,
+      roleCode: 'OWNER_SUPER_ADMIN',
+      locale: 'en',
+    },
+    {
       phone: '+919000000001',
       email: 'owner@pilot.example',
+      staffCode: 'owner',
       name: 'Demo Owner Admin',
       roleCode: 'OWNER_SUPER_ADMIN',
       locale: 'en',
@@ -350,15 +363,23 @@ async function main() {
   ];
 
   for (const s of staffSeeds) {
+    const pwHash = s.passwordHash ?? devPasswordHash;
     const user = await prisma.user.upsert({
       where: { phoneE164: s.phone },
-      update: { email: s.email, name: s.name, locale: s.locale },
+      update: {
+        email: s.email,
+        staffCode: s.staffCode ?? null,
+        name: s.name,
+        passwordHash: pwHash,
+        locale: s.locale,
+      },
       create: {
         orgId: org.id,
         phoneE164: s.phone,
         email: s.email,
+        staffCode: s.staffCode ?? null,
         name: s.name,
-        passwordHash: devPasswordHash,
+        passwordHash: pwHash,
         locale: s.locale,
         status: 'ACTIVE',
       },

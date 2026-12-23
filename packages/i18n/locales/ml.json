@@ -24,7 +24,7 @@
   "auth.otpSend": "OTP അയയ്ക്കുക",
   "auth.otpVerify": "പരിശോധിച്ച് ലോഗിൻ ചെയ്യുക",
   "auth.otpHint": "ടെസ്റ്റ് OTP കോഡ്: {code}",
-  "auth.identifierLabel": "സ്റ്റാഫ് ഇമെയിൽ അല്ലെങ്കിൽ ഫോൺ",
+  "auth.identifierLabel": "സ്റ്റാഫ് ഐഡി, ഇമെയിൽ അല്ലെങ്കിൽ ഫോൺ",
   "auth.passwordLabel": "പാസ്‌വേഡ്",
   "auth.mfaLabel": "MFA കോഡ് (ഐച്ഛികം)",
   "serviceability.title": "സേവന പ്രദേശം പരിശോധിക്കുക",

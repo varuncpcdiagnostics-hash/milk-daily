@@ -24,7 +24,7 @@
   "auth.otpSend": "OTP அனுப்பு",
   "auth.otpVerify": "சரிபார்த்து உள்நுழைக",
   "auth.otpHint": "சோதனை OTP குறியீடு: {code}",
-  "auth.identifierLabel": "பணியாளர் மின்னஞ்சல் அல்லது எண்",
+  "auth.identifierLabel": "பணியாளர் குறியீடு, மின்னஞ்சல் அல்லது எண்",
   "auth.passwordLabel": "கடவுச்சொல்",
   "auth.mfaLabel": "MFA குறியீடு (விருப்பம்)",
   "serviceability.title": "விநியோக பகுதி சரிபார்ப்பு",

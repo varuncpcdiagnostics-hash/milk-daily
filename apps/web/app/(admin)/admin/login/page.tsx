@@ -8,8 +8,8 @@ import { BrandMark, Button, LanguageSwitcher, useAppLocale } from '@/components/
 export default function AdminLoginPage() {
   const router = useRouter();
   const { locale, setLocale, tr } = useAppLocale();
-  const [identifier, setIdentifier] = useState('owner@pilot.example');
-  const [password, setPassword] = useState('PilotDev!2026');
+  const [identifier, setIdentifier] = useState('admin');
+  const [password, setPassword] = useState('admin123');
   const [mfaProof, setMfaProof] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -54,8 +54,8 @@ export default function AdminLoginPage() {
         </div>
 
         <div className="rounded-xl bg-[#F5C66B]/25 p-3 text-xs text-[#20352B]">
-          Dev seed accounts (non-production only): <code>owner@pilot.example</code>,{' '}
-          <code>ops@pilot.example</code>, <code>finance@pilot.example</code> (password:{' '}
+          Admin sign-in: <code>admin</code> / <code>admin123</code> · Role test accounts:{' '}
+          <code>ops@pilot.example</code>, <code>finance@pilot.example</code> (
           <code>PilotDev!2026</code>)
         </div>
 
