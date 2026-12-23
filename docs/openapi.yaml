@@ -213,12 +213,6 @@ paths:
       responses:
         '200':
           description: Job execution summary
-  /admin/overview:
-    get:
-      summary: Executive operational KPIs & counts
-      responses:
-        '200':
-          description: Overview metrics
   /admin/customers:
     get:
       summary: List customers
