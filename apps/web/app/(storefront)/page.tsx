@@ -14,8 +14,11 @@ import {
   Home,
   LayoutGrid,
   MapPin,
+  MessageSquare,
+  PauseCircle,
   Search,
   ShieldCheck,
+  ShoppingBag,
   Smartphone,
   Snowflake,
   Sparkles,
@@ -42,6 +45,36 @@ interface CustomerSub {
   quantity: number;
 }
 
+interface CustomerOrder {
+  id: string;
+  orderNo: string;
+  serviceDate: string;
+  fulfillmentState: string;
+  paymentState: string;
+  totalPaise: string;
+}
+
+interface CustomerCart {
+  id: string;
+  items: Array<{ id: string; variantId: string; qty: number; intent: string }>;
+}
+
+interface CustomerQuote {
+  quoteId: string;
+  nextEligibleDate: string;
+  subtotalPaise: string;
+  discountPaise: string;
+  taxPaise: string;
+  totalPaise: string;
+}
+
+interface CustomerTicket {
+  id: string;
+  subject: string;
+  category: string;
+  status: string;
+}
+
 export default function StorefrontHomePage() {
   const { locale, setLocale, tr } = useAppLocale();
 
@@ -60,6 +93,17 @@ export default function StorefrontHomePage() {
   // Customer signed-in data
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [mySubs, setMySubs] = useState<CustomerSub[]>([]);
+  const [myOrders, setMyOrders] = useState<CustomerOrder[]>([]);
+  const [myCart, setMyCart] = useState<CustomerCart | null>(null);
+  const [myQuote, setMyQuote] = useState<CustomerQuote | null>(null);
+  const [couponCode, setCouponCode] = useState('MORNING10');
+  const [myTickets, setMyTickets] = useState<CustomerTicket[]>([]);
+  const [referralCode, setReferralCode] = useState<string | null>(null);
+  const [ticketSubject, setTicketSubject] = useState('');
+  const [ticketBody, setTicketBody] = useState('');
+  const [drawerTab, setDrawerTab] = useState<'subs' | 'cart' | 'orders' | 'support'>('subs');
+  const [drawerNotice, setDrawerNotice] = useState<string | null>(null);
+  const [subCalendar, setSubCalendar] = useState<{ subId: string; days: Array<{ serviceDate: string; eligible: boolean; effectiveQuantity: number; reason: string }> } | null>(null);
   const [walletBalancePaise, setWalletBalancePaise] = useState<string | null>(null);
   const [showPlansDrawer, setShowPlansDrawer] = useState(false);
 
@@ -84,12 +128,20 @@ export default function StorefrontHomePage() {
     if (!meRes?.data) return;
     setAuthUser(meRes.data);
     if (meRes.data.customerId) {
-      const [subsRes, walletRes] = await Promise.all([
+      const [subsRes, walletRes, ordersRes, cartRes, ticketsRes, refRes] = await Promise.all([
         fetch('/api/v1/subscriptions', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)),
         fetch('/api/v1/wallet', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/v1/orders', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/v1/cart', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/v1/tickets', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)),
+        fetch('/api/v1/referrals', { credentials: 'include' }).then((r) => (r.ok ? r.json() : null)),
       ]);
       if (subsRes?.data) setMySubs(subsRes.data);
       if (walletRes?.data) setWalletBalancePaise(walletRes.data.balancePaise);
+      if (ordersRes?.data) setMyOrders(ordersRes.data);
+      if (cartRes?.data) setMyCart(cartRes.data);
+      if (ticketsRes?.data) setMyTickets(ticketsRes.data);
+      if (refRes?.data?.referralCode) setReferralCode(refRes.data.referralCode);
     }
   }
 
@@ -255,8 +307,119 @@ export default function StorefrontHomePage() {
     await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
     setAuthUser(null);
     setMySubs([]);
+    setMyOrders([]);
+    setMyCart(null);
+    setMyQuote(null);
+    setMyTickets([]);
+    setReferralCode(null);
     setWalletBalancePaise(null);
     setChallengeId(null);
+  }
+
+  async function handleAddToCart(variantId: string) {
+    if (!authUser?.customerId) {
+      setShowOtpModal(true);
+      return;
+    }
+    setDrawerNotice(null);
+    const res = await fetch('/api/v1/cart', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ variantId, qty: 1, intent: 'ONE_TIME' }),
+    });
+    const json = await res.json();
+    if (res.ok) {
+      setMyCart(json.data);
+      setMyQuote(null);
+      setDrawerTab('cart');
+      setShowPlansDrawer(true);
+      setDrawerNotice('Added item to cart for next morning delivery.');
+    } else {
+      setDrawerNotice(tr(json?.error?.messageKey ?? 'error.validation'));
+      setShowPlansDrawer(true);
+    }
+  }
+
+  async function handleRequestQuote() {
+    setDrawerNotice(null);
+    const res = await fetch('/api/v1/checkout/quote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ couponCode: couponCode.trim() || undefined }),
+    });
+    const json = await res.json();
+    if (res.ok) {
+      setMyQuote(json.data);
+    } else {
+      setDrawerNotice(tr(json?.error?.messageKey ?? 'error.validation'));
+    }
+  }
+
+  async function handleConfirmQuote() {
+    if (!myQuote) return;
+    setDrawerNotice(null);
+    const res = await fetch('/api/v1/checkout/confirm', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': `checkout-${myQuote.quoteId}`,
+      },
+      credentials: 'include',
+      body: JSON.stringify({ quoteId: myQuote.quoteId, paymentMode: 'PREPAID' }),
+    });
+    const json = await res.json();
+    if (res.ok) {
+      setMyQuote(null);
+      setMyCart(null);
+      setDrawerTab('orders');
+      setDrawerNotice(`Order ${json.data.orderNo} scheduled for ${json.data.serviceDate}.`);
+      await refreshCustomerState();
+    } else {
+      setDrawerNotice(tr(json?.error?.messageKey ?? 'error.validation'));
+    }
+  }
+
+  async function handlePauseTomorrow(subId: string) {
+    const tomorrow = serviceability?.nextEligibleDate;
+    if (!tomorrow) return;
+    const res = await fetch(`/api/v1/subscriptions/${subId}/pauses`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ fromDate: tomorrow, toDate: tomorrow, reason: 'Customer quick pause' }),
+    });
+    const json = await res.json();
+    if (res.ok) {
+      setDrawerNotice(`Paused delivery on ${tomorrow}.`);
+      await refreshCustomerState();
+    } else {
+      setDrawerNotice(tr(json?.error?.messageKey ?? 'error.cutoff', { date: tomorrow, nextDate: tomorrow }));
+    }
+  }
+
+  async function handleLoadCalendar(subId: string) {
+    const res = await fetch(`/api/v1/subscriptions/${subId}/calendar`, { credentials: 'include' });
+    const json = await res.json();
+    if (res.ok) setSubCalendar({ subId, days: json.data.days.slice(0, 7) });
+  }
+
+  async function handleCreateTicket(e: React.FormEvent) {
+    e.preventDefault();
+    if (!ticketSubject.trim() || !ticketBody.trim()) return;
+    const res = await fetch('/api/v1/tickets', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ subject: ticketSubject, category: 'OTHER', body: ticketBody }),
+    });
+    if (res.ok) {
+      setTicketSubject('');
+      setTicketBody('');
+      setDrawerNotice('Support ticket submitted.');
+      await refreshCustomerState();
+    }
   }
 
   const previewEstimate = useMemo(() => {
@@ -614,18 +777,30 @@ export default function StorefrontHomePage() {
                         </div>
                         <div className="text-[11px] text-[#20352B]/55">{tr('storefront.perPack')}</div>
                       </div>
-                      <Button
-                        variant="primary"
-                        className="min-h-[42px] px-4 py-1.5 text-xs"
-                        onClick={() => {
-                          setPreviewProduct(product);
-                          setPacksPerDay(1);
-                          setSubMessage(null);
-                        }}
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        {tr('action.subscribe')}
-                      </Button>
+                      <div className="flex items-center gap-2">
+                        {variant && (
+                          <Button
+                            variant="outline"
+                            className="min-h-[42px] px-3 py-1.5 text-xs"
+                            onClick={() => handleAddToCart(variant.id)}
+                          >
+                            <ShoppingBag className="h-3.5 w-3.5" />
+                            {tr('action.buyOnce')}
+                          </Button>
+                        )}
+                        <Button
+                          variant="primary"
+                          className="min-h-[42px] px-4 py-1.5 text-xs"
+                          onClick={() => {
+                            setPreviewProduct(product);
+                            setPacksPerDay(1);
+                            setSubMessage(null);
+                          }}
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          {tr('action.subscribe')}
+                        </Button>
+                      </div>
                     </div>
                   </article>
                 );
@@ -784,12 +959,12 @@ export default function StorefrontHomePage() {
         </div>
       )}
 
-      {/* Customer Subscriptions & Wallet Drawer */}
+      {/* Customer Portal Drawer (Subscriptions, Cart/Checkout, Orders, Support) */}
       {showPlansDrawer && (
         <div className="fixed inset-0 z-30 flex items-end justify-center bg-black/45 p-0 backdrop-blur-xs sm:items-center sm:p-4" role="dialog" aria-modal="true">
-          <div className="w-full max-w-lg space-y-4 rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
+          <div className="max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-t-3xl bg-white p-6 shadow-2xl sm:rounded-3xl">
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-[#286344]">{tr('nav.subscriptions')}</h2>
+              <h2 className="text-lg font-bold text-[#286344]">{tr('nav.profile')}</h2>
               <button
                 type="button"
                 onClick={() => setShowPlansDrawer(false)}
@@ -798,28 +973,203 @@ export default function StorefrontHomePage() {
                 ✕
               </button>
             </div>
-            <div className="rounded-2xl bg-radiant-sunrise p-4 text-white">
-              <div className="text-xs text-white/80">{tr('nav.wallet')}</div>
-              <div className="tabular-nums text-2xl font-extrabold">
-                {walletBalancePaise !== null ? formatInrPaise(walletBalancePaise, locale) : '—'}
+            <div className="flex items-center justify-between rounded-2xl bg-radiant-sunrise p-4 text-white">
+              <div>
+                <div className="text-xs text-white/80">{tr('nav.wallet')}</div>
+                <div className="tabular-nums text-2xl font-extrabold">
+                  {walletBalancePaise !== null ? formatInrPaise(walletBalancePaise, locale) : '—'}
+                </div>
               </div>
+              {referralCode && (
+                <div className="rounded-xl bg-white/15 px-3 py-1.5 text-right text-[11px]">
+                  <div className="text-white/75">Referral Code</div>
+                  <div className="font-mono font-bold">{referralCode}</div>
+                </div>
+              )}
             </div>
-            {mySubs.length === 0 ? (
-              <p className="text-xs text-[#20352B]/70">No active subscriptions yet. Pick any dairy item below to subscribe.</p>
-            ) : (
-              <ul className="max-h-64 space-y-2 overflow-y-auto">
-                {mySubs.map((s) => (
-                  <li key={s.id} className="flex items-center justify-between rounded-2xl border border-[#286344]/12 bg-[#F7FAF4] p-3 text-xs">
-                    <div>
-                      <div className="font-bold text-[#20352B]">{s.productName}</div>
-                      <div className="text-[#20352B]/65">
-                        {s.frequency} · {s.quantity} pack(s) · From {s.startDate}
-                      </div>
+
+            <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-[#F7FAF4] p-1 text-xs font-semibold">
+              {([
+                ['subs', tr('nav.subscriptions')],
+                ['cart', `Cart (${myCart?.items.length ?? 0})`],
+                ['orders', `${tr('nav.orders')} (${myOrders.length})`],
+                ['support', 'Support'],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setDrawerTab(key)}
+                  className={`min-h-[36px] cursor-pointer rounded-xl px-2 py-1 transition ${
+                    drawerTab === key ? 'bg-[#286344] text-white' : 'text-[#20352B]/75 hover:bg-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {drawerNotice && (
+              <div className="rounded-xl bg-[#EEF5EE] px-3 py-2 text-xs font-semibold text-[#286344]">
+                {drawerNotice}
+              </div>
+            )}
+
+            {drawerTab === 'subs' && (
+              <div className="space-y-3">
+                {mySubs.length === 0 ? (
+                  <p className="text-xs text-[#20352B]/70">No active subscriptions yet. Pick any dairy item below to subscribe.</p>
+                ) : (
+                  <ul className="max-h-64 space-y-2 overflow-y-auto">
+                    {mySubs.map((s) => (
+                      <li key={s.id} className="space-y-2 rounded-2xl border border-[#286344]/12 bg-[#F7FAF4] p-3 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="font-bold text-[#20352B]">{s.productName}</div>
+                            <div className="text-[#20352B]/65">
+                              {s.frequency} · {s.quantity} pack(s) · From {s.startDate}
+                            </div>
+                          </div>
+                          <StatusChip label={s.state} tone={s.state === 'ACTIVE' ? 'green' : 'amber'} />
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handlePauseTomorrow(s.id)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#286344]/20 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#286344] hover:bg-[#EEF5EE]"
+                          >
+                            <PauseCircle className="h-3.5 w-3.5" /> {tr('action.pause')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleLoadCalendar(s.id)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#286344]/20 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#20352B]"
+                          >
+                            <CalendarDays className="h-3.5 w-3.5" /> 7-Day Calendar
+                          </button>
+                        </div>
+                        {subCalendar?.subId === s.id && (
+                          <div className="grid grid-cols-7 gap-1 pt-1 text-center text-[10px]">
+                            {subCalendar.days.map((d) => (
+                              <div
+                                key={d.serviceDate}
+                                className={`rounded-lg p-1 font-semibold ${
+                                  d.eligible ? 'bg-[#8DBF67]/25 text-[#20352B]' : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                <div>{d.serviceDate.slice(5)}</div>
+                                <div>{d.eligible ? `${d.effectiveQuantity}x` : 'OFF'}</div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {drawerTab === 'cart' && (
+              <div className="space-y-3 text-xs">
+                {!myCart || myCart.items.length === 0 ? (
+                  <p className="text-[#20352B]/70">Your one-time cart is empty. Click &ldquo;{tr('action.buyOnce')}&rdquo; on any product.</p>
+                ) : (
+                  <>
+                    <div className="space-y-1.5 rounded-2xl bg-[#F7FAF4] p-3">
+                      {myCart.items.map((item) => (
+                        <div key={item.id} className="flex justify-between font-medium">
+                          <span>Variant {item.variantId.slice(0, 8)}</span>
+                          <span className="font-bold">{item.qty} pack(s)</span>
+                        </div>
+                      ))}
                     </div>
-                    <StatusChip label={s.state} tone={s.state === 'ACTIVE' ? 'green' : 'amber'} />
-                  </li>
-                ))}
+                    <div className="flex gap-2">
+                      <input
+                        value={couponCode}
+                        onChange={(e) => setCouponCode(e.target.value)}
+                        placeholder="Coupon code (MORNING10)"
+                        className="min-h-[38px] flex-1 rounded-xl border border-[#286344]/20 px-3 text-xs"
+                      />
+                      <Button variant="outline" onClick={handleRequestQuote} className="min-h-[38px] px-3 py-1 text-xs">
+                        Get Quote
+                      </Button>
+                    </div>
+                    {myQuote && (
+                      <div className="space-y-2 rounded-2xl border border-[#286344]/20 bg-[#EEF5EE] p-3">
+                        <div className="flex justify-between">
+                          <span>Delivery Date</span>
+                          <span className="font-bold">{myQuote.nextEligibleDate}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Discount</span>
+                          <span className="tabular-nums">-{formatInrPaise(myQuote.discountPaise, locale)}</span>
+                        </div>
+                        <div className="flex justify-between text-sm font-extrabold text-[#286344]">
+                          <span>Total Payable</span>
+                          <span className="tabular-nums">{formatInrPaise(myQuote.totalPaise, locale)}</span>
+                        </div>
+                        <Button onClick={handleConfirmQuote} className="w-full text-xs">
+                          Confirm Prepaid Order
+                        </Button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+
+            {drawerTab === 'orders' && (
+              <ul className="max-h-64 space-y-2 overflow-y-auto text-xs">
+                {myOrders.length === 0 ? (
+                  <p className="text-[#20352B]/70">No orders placed yet.</p>
+                ) : (
+                  myOrders.map((o) => (
+                    <li key={o.id} className="flex items-center justify-between rounded-2xl border border-[#286344]/12 bg-[#F7FAF4] p-3">
+                      <div>
+                        <div className="font-mono font-bold text-[#20352B]">{o.orderNo}</div>
+                        <div className="text-[#20352B]/65">
+                          {o.serviceDate} · {formatInrPaise(o.totalPaise, locale)}
+                        </div>
+                      </div>
+                      <StatusChip label={o.fulfillmentState} tone={o.fulfillmentState === 'DELIVERED' ? 'green' : 'amber'} />
+                    </li>
+                  ))
+                )}
               </ul>
+            )}
+
+            {drawerTab === 'support' && (
+              <div className="space-y-3 text-xs">
+                <form onSubmit={handleCreateTicket} className="space-y-2 rounded-2xl bg-[#F7FAF4] p-3">
+                  <div className="flex items-center gap-1.5 font-bold text-[#286344]">
+                    <MessageSquare className="h-3.5 w-3.5" /> Raise Support Ticket
+                  </div>
+                  <input
+                    value={ticketSubject}
+                    onChange={(e) => setTicketSubject(e.target.value)}
+                    placeholder="Subject (e.g. Bottle pickup request)"
+                    className="min-h-[36px] w-full rounded-xl border border-[#286344]/20 bg-white px-3"
+                    required
+                  />
+                  <textarea
+                    value={ticketBody}
+                    onChange={(e) => setTicketBody(e.target.value)}
+                    placeholder="Describe your issue..."
+                    rows={2}
+                    className="w-full rounded-xl border border-[#286344]/20 bg-white p-2.5"
+                    required
+                  />
+                  <Button type="submit" className="min-h-[36px] px-3 py-1 text-xs">Submit Ticket</Button>
+                </form>
+                <ul className="max-h-36 space-y-1.5 overflow-y-auto">
+                  {myTickets.map((t) => (
+                    <li key={t.id} className="flex items-center justify-between rounded-xl border border-[#286344]/10 p-2">
+                      <span className="font-semibold">{t.subject}</span>
+                      <StatusChip label={t.status} tone={t.status === 'RESOLVED' ? 'green' : 'amber'} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </div>
         </div>

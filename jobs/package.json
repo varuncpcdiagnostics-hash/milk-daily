@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "job:health": "tsx src/runner.ts health"
+    "job:health": "tsx src/runner.ts health",
+    "job:generate-orders": "node ../packages/db/scripts/with-root-env.mjs pnpm exec tsx src/runner.ts generate-orders",
+    "job:generate-invoices": "node ../packages/db/scripts/with-root-env.mjs pnpm exec tsx src/runner.ts generate-invoices",
+    "job:dispatch-outbox": "node ../packages/db/scripts/with-root-env.mjs pnpm exec tsx src/runner.ts dispatch-outbox"
   },
   "dependencies": {
     "@milk/config": "workspace:*",

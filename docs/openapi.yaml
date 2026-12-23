@@ -1,14 +1,14 @@
 openapi: 3.1.0
 info:
   title: Milk Distribution Platform API
-  version: 0.1.0-phase1
-  description: Phase 1 Foundation REST API for Chennai Milk Distribution Pilot
+  version: 1.0.0
+  description: Complete Phases 1-8 REST API for Chennai Milk Distribution Platform (English, Tamil, Malayalam)
 servers:
   - url: /api/v1
 paths:
   /health:
     get:
-      summary: Health & database connectivity check
+      summary: Health & PostgreSQL connectivity check
       responses:
         '200':
           description: Service healthy
@@ -18,24 +18,18 @@ paths:
       responses:
         '200':
           description: Challenge created
-        '429':
-          description: Rate limited
   /auth/otp/verify:
     post:
       summary: Verify OTP and issue customer session
       responses:
         '200':
           description: Authenticated session
-        '401':
-          description: Invalid OTP
   /auth/staff/login:
     post:
-      summary: Staff & rider credential login
+      summary: Staff & rider credential login (staffCode, email, or phone)
       responses:
         '200':
           description: Authenticated staff session
-        '401':
-          description: Invalid credentials
   /auth/refresh:
     post:
       summary: Rotate refresh token and issue new access token
@@ -62,92 +56,498 @@ paths:
   /serviceability:
     get:
       summary: Check serviceability by 6-digit PIN
-      parameters:
-        - name: pin
-          in: query
-          required: true
-          schema:
-            type: string
       responses:
         '200':
           description: Serviceability result
   /categories:
     get:
       summary: List active localized categories
-      parameters:
-        - name: locale
-          in: query
-          schema:
-            type: string
-            enum: [en, ta, ml]
       responses:
         '200':
           description: Categories
   /products:
     get:
       summary: List active localized products and variants
-      parameters:
-        - name: locale
-          in: query
-          schema:
-            type: string
-            enum: [en, ta, ml]
-        - name: category
-          in: query
-          schema:
-            type: string
       responses:
         '200':
           description: Products
+  /addresses:
+    get:
+      summary: List customer addresses
+      responses:
+        '200':
+          description: Customer addresses
+    post:
+      summary: Create serviceable customer address
+      responses:
+        '201':
+          description: Address created
+  /cart:
+    get:
+      summary: Get active customer cart
+      responses:
+        '200':
+          description: Active cart
+    put:
+      summary: Upsert cart line item
+      responses:
+        '200':
+          description: Updated cart
+  /checkout/quote:
+    post:
+      summary: Calculate coupon, tax, and next eligible delivery date quote
+      responses:
+        '200':
+          description: Quote created
+  /checkout/confirm:
+    post:
+      summary: Confirm quote atomically with Idempotency-Key & prepaid reserve
+      responses:
+        '200':
+          description: Order created
+  /subscriptions:
+    get:
+      summary: List customer subscriptions
+      responses:
+        '200':
+          description: Subscriptions list
+    post:
+      summary: Create dairy subscription
+      responses:
+        '201':
+          description: Subscription created
+  /subscriptions/{id}/calendar:
+    get:
+      summary: Preview 30-day eligibility calendar for a subscription
+      responses:
+        '200':
+          description: Calendar preview
+  /subscriptions/{id}/pauses:
+    post:
+      summary: Pause subscription date range (enforces D-1 21:00 IST cutoff)
+      responses:
+        '201':
+          description: Pause recorded
+        '409':
+          description: Cutoff closed
+  /subscriptions/{id}/overrides/{date}:
+    put:
+      summary: Override or skip single date quantity (enforces cutoff)
+      responses:
+        '200':
+          description: Override applied
+    delete:
+      summary: Remove single date override
+      responses:
+        '200':
+          description: Override removed
+  /orders:
+    get:
+      summary: List customer orders
+      responses:
+        '200':
+          description: Customer orders
+  /wallet:
+    get:
+      summary: Get customer prepaid wallet balance & ledger
+      responses:
+        '200':
+          description: Wallet summary
+  /payments/intents:
+    post:
+      summary: Create payment intent for wallet recharge or invoice settlement
+      responses:
+        '201':
+          description: Payment intent created
+  /webhooks/razorpay:
+    post:
+      summary: Process idempotent Razorpay payment webhook (HMAC-SHA256 verified)
+      responses:
+        '200':
+          description: Webhook processed or deduplicated
+  /tickets:
+    get:
+      summary: List customer support tickets
+      responses:
+        '200':
+          description: Support tickets
+    post:
+      summary: Submit customer support ticket
+      responses:
+        '201':
+          description: Ticket created
+  /referrals:
+    get:
+      summary: Get customer referral code and history
+      responses:
+        '200':
+          description: Referral details
+    post:
+      summary: Apply referral code (blocks self-referral)
+      responses:
+        '201':
+          description: Referral applied
+  /rider/routes/today:
+    get:
+      summary: Fetch assigned route runs and stops for the authenticated delivery agent
+      responses:
+        '200':
+          description: Rider runs
+  /rider/deliveries/{id}/confirm:
+    post:
+      summary: Confirm delivery stop atomically (FEFO issue + wallet capture + op idempotency)
+      responses:
+        '200':
+          description: Delivery settled
+        '409':
+          description: Rider reassigned or stale manifestVersion
+  /rider/sync:
+    post:
+      summary: Batch offline sync for CONFIRM_DELIVERY, CASH_COLLECTION, BOTTLE_RETURN
+      responses:
+        '200':
+          description: Sync batch summary
+  /internal/jobs/{name}:
+    post:
+      summary: Trigger HMAC-signed scheduled jobs (generate-orders, generate-invoices, dispatch-outbox)
+      responses:
+        '200':
+          description: Job execution summary
+  /admin/overview:
+    get:
+      summary: Executive operational KPIs & counts
+      responses:
+        '200':
+          description: Overview metrics
+  /admin/customers:
+    get:
+      summary: List customers
+      responses:
+        '200':
+          description: Customers
+    post:
+      summary: Create customer & wallet
+      responses:
+        '201':
+          description: Created
+    patch:
+      summary: Update customer
+      responses:
+        '200':
+          description: Updated
+    delete:
+      summary: Deactivate customer
+      responses:
+        '200':
+          description: Removed
+  /admin/products:
+    get:
+      summary: List localized products
+      responses:
+        '200':
+          description: Products
+    post:
+      summary: Create product & variant
+      responses:
+        '201':
+          description: Created
+    patch:
+      summary: Update product
+      responses:
+        '200':
+          description: Updated
+    delete:
+      summary: Deactivate product
+      responses:
+        '200':
+          description: Removed
+  /admin/subscriptions:
+    get:
+      summary: List subscriptions
+      responses:
+        '200':
+          description: Subscriptions
+    post:
+      summary: Create subscription
+      responses:
+        '201':
+          description: Created
+    patch:
+      summary: Update subscription state/quantity
+      responses:
+        '200':
+          description: Updated
+    delete:
+      summary: Cancel subscription
+      responses:
+        '200':
+          description: Cancelled
+  /admin/orders:
+    get:
+      summary: List orders
+      responses:
+        '200':
+          description: Orders
+    post:
+      summary: Create manual order
+      responses:
+        '201':
+          description: Created
+    patch:
+      summary: Update order state
+      responses:
+        '200':
+          description: Updated
+    delete:
+      summary: Cancel order
+      responses:
+        '200':
+          description: Cancelled
+  /admin/procurement:
+    get:
+      summary: List suppliers & purchase orders
+      responses:
+        '200':
+          description: Procurement data
+    post:
+      summary: Create supplier or PO
+      responses:
+        '201':
+          description: Created
+    patch:
+      summary: Update PO state
+      responses:
+        '200':
+          description: Updated
+    delete:
+      summary: Delete draft PO
+      responses:
+        '200':
+          description: Deleted
+  /admin/qc:
+    get:
+      summary: List stock batches & QC inspections
+      responses:
+        '200':
+          description: QC batches
+    post:
+      summary: Create batch or release/quarantine QC decision
+      responses:
+        '201':
+          description: Recorded
+    patch:
+      summary: Edit batch QC state & lab sample
+      responses:
+        '200':
+          description: Updated
+    delete:
+      summary: Mark batch rejected
+      responses:
+        '200':
+          description: Rejected
+  /admin/inventory:
+    get:
+      summary: List FEFO hub stock balances & ledger movements
+      responses:
+        '200':
+          description: Inventory data
+    post:
+      summary: Adjust stock balance or receive hub stock
+      responses:
+        '200':
+          description: Adjusted
+    patch:
+      summary: Reconcile physical count
+      responses:
+        '200':
+          description: Updated
+    delete:
+      summary: Zero balance
+      responses:
+        '200':
+          description: Zeroed
+  /admin/distributors:
+    get:
+      summary: List hub distributors & delivery agents
+      responses:
+        '200':
+          description: Distributors
+    post:
+      summary: Create delivery agent
+      responses:
+        '201':
+          description: Created
+    patch:
+      summary: Update delivery agent
+      responses:
+        '200':
+          description: Updated
+    delete:
+      summary: Suspend delivery agent
+      responses:
+        '200':
+          description: Suspended
+  /admin/deliveries:
+    get:
+      summary: List routes & route runs
+      responses:
+        '200':
+          description: Deliveries data
+    post:
+      summary: Create or dispatch route run
+      responses:
+        '201':
+          description: Created/Updated
+    patch:
+      summary: Update route run assignment/state
+      responses:
+        '200':
+          description: Updated
+    delete:
+      summary: Delete planned run
+      responses:
+        '200':
+          description: Deleted
+  /admin/finance:
+    get:
+      summary: List wallets, invoices & journal entries
+      responses:
+        '200':
+          description: Finance data
+    post:
+      summary: Post manual wallet adjustment
+      responses:
+        '201':
+          description: Posted
+    patch:
+      summary: Update invoice status
+      responses:
+        '200':
+          description: Updated
+    delete:
+      summary: Void draft invoice
+      responses:
+        '200':
+          description: Voided
+  /admin/refunds:
+    post:
+      summary: Approve payment refund (prevents over-refund)
+      responses:
+        '201':
+          description: Refund confirmed
+        '422':
+          description: Over-refund blocked
+  /admin/marketing:
+    get:
+      summary: List coupons
+      responses:
+        '200':
+          description: Coupons
+    post:
+      summary: Create coupon
+      responses:
+        '201':
+          description: Created
+    patch:
+      summary: Toggle/edit coupon
+      responses:
+        '200':
+          description: Updated
+    delete:
+      summary: Delete coupon
+      responses:
+        '200':
+          description: Deleted
+  /admin/support:
+    get:
+      summary: List support tickets
+      responses:
+        '200':
+          description: Tickets
+    post:
+      summary: Create ticket or reply
+      responses:
+        '201':
+          description: Created
+    patch:
+      summary: Update ticket status/priority
+      responses:
+        '200':
+          description: Updated
+    delete:
+      summary: Close ticket
+      responses:
+        '200':
+          description: Closed
+  /admin/reports:
+    get:
+      summary: Revenue, delivery & subscription reports
+      responses:
+        '200':
+          description: Report metrics
   /admin/users:
     get:
-      summary: List organization users and role assignments (users.read)
+      summary: List staff & roles
       responses:
         '200':
           description: Users
     post:
-      summary: Create staff user with role assignment (users.write + roles.assign)
+      summary: Create staff user & assign role
       responses:
         '201':
-          description: User created
-  /admin/users/{id}/roles:
-    post:
-      summary: Assign role/hub scope to user (roles.assign)
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
+          description: Created
+    patch:
+      summary: Edit user status/name
       responses:
         '200':
-          description: Updated user roles
+          description: Updated
+    delete:
+      summary: Deactivate staff user
+      responses:
+        '200':
+          description: Deactivated
+  /admin/users/{id}/roles:
+    post:
+      summary: Assign scoped role to user
+      responses:
+        '200':
+          description: Roles updated
   /admin/roles:
     get:
-      summary: List organization roles and granted permissions (users.read)
+      summary: List RBAC roles & permissions
       responses:
         '200':
           description: Roles
   /admin/permissions:
     get:
-      summary: List permission catalog (users.read)
+      summary: List RBAC permission catalog
       responses:
         '200':
           description: Permissions
   /admin/service-areas:
     get:
-      summary: List service areas (service_areas.read)
+      summary: List service areas & cutoff settings
       responses:
         '200':
           description: Service areas
     post:
-      summary: Create service area (service_areas.write)
+      summary: Create service area
       responses:
         '201':
-          description: Created service area
+          description: Created
+    patch:
+      summary: Update service area
+      responses:
+        '200':
+          description: Updated
+    delete:
+      summary: Deactivate service area
+      responses:
+        '200':
+          description: Deactivated
   /admin/audit-logs:
     get:
-      summary: List append-only audit logs (audit.read)
+      summary: List append-only audit logs
       responses:
         '200':
           description: Audit logs

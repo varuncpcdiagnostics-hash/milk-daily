@@ -694,6 +694,77 @@ model OrderItem {
   @@map("order_items")
 }
 
+model Cart {
+  id        String   @id @default(uuid()) @db.Uuid
+  customerId String  @map("customer_id") @db.Uuid
+  addressId String   @map("address_id") @db.Uuid
+  state     String   @default("ACTIVE")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  items CartItem[]
+
+  @@index([customerId, state])
+  @@map("carts")
+}
+
+model CartItem {
+  id           String   @id @default(uuid()) @db.Uuid
+  cartId       String   @map("cart_id") @db.Uuid
+  variantId    String   @map("variant_id") @db.Uuid
+  qty          Int
+  intent       String   @default("ONE_TIME")
+  scheduleJson Json?    @map("schedule_json")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  cart Cart @relation(fields: [cartId], references: [id], onDelete: Cascade)
+
+  @@map("cart_items")
+}
+
+model Quote {
+  id           String   @id @default(uuid()) @db.Uuid
+  customerId   String   @map("customer_id") @db.Uuid
+  addressId    String   @map("address_id") @db.Uuid
+  totalsJson   Json     @map("totals_json")
+  priceVersion String   @map("price_version")
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz
+  state        String   @default("OPEN")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("quotes")
+}
+
+model OrderException {
+  id          String    @id @default(uuid()) @db.Uuid
+  orderId     String    @map("order_id") @db.Uuid
+  orderItemId String?   @map("order_item_id") @db.Uuid
+  type        String
+  status      String    @default("OPEN")
+  notes       String?
+  resolvedBy  String?   @map("resolved_by") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([status, orderId])
+  @@map("order_exceptions")
+}
+
+model StockReservation {
+  id          String   @id @default(uuid()) @db.Uuid
+  orderItemId String   @map("order_item_id") @db.Uuid
+  hubId       String   @map("hub_id") @db.Uuid
+  batchId     String   @map("batch_id") @db.Uuid
+  qty         Int
+  state       String   @default("ACTIVE")
+  expiryAt    DateTime @map("expiry_at") @db.Timestamptz
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([orderItemId, batchId])
+  @@map("stock_reservations")
+}
+
 model Supplier {
   id           String       @id @default(uuid()) @db.Uuid
   orgId        String       @map("org_id") @db.Uuid
@@ -1047,6 +1118,169 @@ model TicketMessage {
   ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
   @@map("ticket_messages")
+}
+
+model DeliveryItem {
+  id           String @id @default(uuid()) @db.Uuid
+  deliveryId   String @map("delivery_id") @db.Uuid
+  orderItemId  String @map("order_item_id") @db.Uuid
+  deliveredQty Int    @default(0) @map("delivered_qty")
+  failedQty    Int    @default(0) @map("failed_qty")
+  reason       String?
+
+  @@unique([deliveryId, orderItemId])
+  @@map("delivery_items")
+}
+
+model DeliveryEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  deliveryId  String   @map("delivery_id") @db.Uuid
+  operationId String   @unique @map("operation_id")
+  actorId     String   @map("actor_id") @db.Uuid
+  eventType   String   @map("event_type")
+  payloadJson Json     @map("payload_json")
+  deviceAt    DateTime @map("device_at") @db.Timestamptz
+  serverAt    DateTime @default(now()) @map("server_at") @db.Timestamptz
+
+  @@map("delivery_events")
+}
+
+model BottleTransaction {
+  id           String   @id @default(uuid()) @db.Uuid
+  customerId   String   @map("customer_id") @db.Uuid
+  deliveryId   String?  @map("delivery_id") @db.Uuid
+  variantId    String   @map("variant_id") @db.Uuid
+  qtyDelta     Int      @map("qty_delta")
+  depositPaise BigInt   @default(0) @map("deposit_paise") @db.BigInt
+  state        String   @default("RECORDED")
+  reference    String?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("bottle_transactions")
+}
+
+model CashCollection {
+  id          String   @id @default(uuid()) @db.Uuid
+  deliveryId  String   @map("delivery_id") @db.Uuid
+  customerId  String   @map("customer_id") @db.Uuid
+  operationId String   @unique @map("operation_id")
+  amountPaise BigInt   @map("amount_paise") @db.BigInt
+  receiptNo   String   @unique @map("receipt_no")
+  collectorId String   @map("collector_id") @db.Uuid
+  state       String   @default("PENDING_SETTLEMENT")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("cash_collections")
+}
+
+model Payment {
+  id                String   @id @default(uuid()) @db.Uuid
+  orgId             String   @map("org_id") @db.Uuid
+  customerId        String   @map("customer_id") @db.Uuid
+  orderId           String?  @map("order_id") @db.Uuid
+  invoiceId         String?  @map("invoice_id") @db.Uuid
+  provider          String
+  providerOrderId   String   @unique @map("provider_order_id")
+  providerPaymentId String?  @unique @map("provider_payment_id")
+  amountPaise       BigInt   @map("amount_paise") @db.BigInt
+  currency          String   @default("INR")
+  state             String   @default("CREATED")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("payments")
+}
+
+model PaymentWebhook {
+  id            String    @id @default(uuid()) @db.Uuid
+  provider      String
+  eventId       String    @map("event_id")
+  payloadDigest String    @map("payload_digest")
+  receivedAt    DateTime  @default(now()) @map("received_at") @db.Timestamptz
+  processedAt   DateTime? @map("processed_at") @db.Timestamptz
+  status        String    @default("PROCESSED")
+
+  @@unique([provider, eventId])
+  @@map("payment_webhooks")
+}
+
+model Refund {
+  id          String   @id @default(uuid()) @db.Uuid
+  orgId       String   @map("org_id") @db.Uuid
+  paymentId   String   @map("payment_id") @db.Uuid
+  orderId     String?  @map("order_id") @db.Uuid
+  amountPaise BigInt   @map("amount_paise") @db.BigInt
+  reason      String
+  state       String   @default("CONFIRMED")
+  providerRef String?  @unique @map("provider_ref")
+  approvedBy  String   @map("approved_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("refunds")
+}
+
+model Referral {
+  id          String   @id @default(uuid()) @db.Uuid
+  orgId       String   @map("org_id") @db.Uuid
+  referrerId  String   @map("referrer_id") @db.Uuid
+  referredId  String   @unique @map("referred_id") @db.Uuid
+  code        String
+  status      String   @default("PENDING")
+  rewardPaise BigInt   @default(5000) @map("reward_paise") @db.BigInt
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("referrals")
+}
+
+model Membership {
+  id           String   @id @default(uuid()) @db.Uuid
+  orgId        String   @map("org_id") @db.Uuid
+  nameKey      String   @map("name_key")
+  pricePaise   BigInt   @map("price_paise") @db.BigInt
+  durationDays Int      @map("duration_days")
+  benefitsJson Json     @map("benefits_json")
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("memberships")
+}
+
+model CustomerMembership {
+  id           String   @id @default(uuid()) @db.Uuid
+  customerId   String   @map("customer_id") @db.Uuid
+  membershipId String   @map("membership_id") @db.Uuid
+  startsOn     DateTime @map("starts_on") @db.Date
+  endsOn       DateTime @map("ends_on") @db.Date
+  state        String   @default("ACTIVE")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("customer_memberships")
+}
+
+model DeviceToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  deviceId  String   @map("device_id")
+  token     String   @unique
+  platform  String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("device_tokens")
+}
+
+model Notification {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  templateKey String    @map("template_key")
+  paramsJson  Json      @map("params_json")
+  channel     String
+  state       String    @default("QUEUED")
+  sentAt      DateTime? @map("sent_at") @db.Timestamptz
+  dedupeKey   String    @unique @map("dedupe_key")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("notifications")
 }
 
 model IdempotencyKey {
