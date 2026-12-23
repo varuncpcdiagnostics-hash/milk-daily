@@ -2,10 +2,15 @@
 
 :root {
   --color-primary: #286344;
+  --color-primary-dark: #1d4c33;
   --color-secondary: #8dbf67;
   --color-bg: #f7faf4;
   --color-accent: #f5c66b;
   --color-body: #20352b;
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 body {
@@ -13,4 +18,8 @@ body {
   color: var(--color-body);
   font-family: "Noto Sans", "Noto Sans Tamil", "Noto Sans Malayalam", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
