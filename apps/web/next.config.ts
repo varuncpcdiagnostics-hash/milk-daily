@@ -8,6 +8,14 @@ if (!process.env.DATABASE_URL && existsSync(rootEnv) && typeof process.loadEnvFi
 }
 
 const nextConfig: NextConfig = {
+  outputFileTracingRoot: resolve(process.cwd(), '../..'),
+  serverExternalPackages: ['@prisma/client'],
+  outputFileTracingIncludes: {
+    '/api/**/*': [
+      '../../node_modules/.pnpm/@prisma+client*/node_modules/.prisma/client/*.node',
+      '../../node_modules/.pnpm/@prisma+client*/node_modules/.prisma/client/schema.prisma',
+    ],
+  },
   transpilePackages: [
     '@milk/api-client',
     '@milk/config',

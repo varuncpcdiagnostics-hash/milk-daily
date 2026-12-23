@@ -26,7 +26,9 @@ function assertCsrfForCookieMutation(req: Request, viaCookie: boolean) {
   const appBase = getServerEnv().APP_BASE_URL;
   if (origin) {
     const expectedOrigin = new URL(appBase).origin;
-    if (origin !== expectedOrigin) {
+    const forwardedHost = req.headers.get('x-forwarded-host') ?? req.headers.get('host');
+    const sameHostOrigin = forwardedHost ? `https://${forwardedHost}` : null;
+    if (origin !== expectedOrigin && origin !== sameHostOrigin) {
       throw new AppError(403, 'CSRF_ORIGIN_MISMATCH', 'error.forbidden', 'Cross-origin cookie write blocked');
     }
   }

@@ -26,8 +26,12 @@ Thumbs.db
 
 # Local database / test artifacts
 .pgdata/
+.vercel/
 .idea/
 *.tsbuildinfo
 coverage/
 playwright-report/
 test-results/
+
+.vercel
+.env*

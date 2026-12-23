@@ -9,8 +9,10 @@ export function getServerEnv(): ServerEnv {
       ? process.env.AUTH_SECRET
       : process.env.AUTH_SECRET ?? 'dev-only-insecure-auth-secret-32chars';
 
+  const vercelUrl = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : undefined;
   cachedEnv = parseServerEnv({
     ...process.env,
+    APP_BASE_URL: process.env.APP_BASE_URL ?? vercelUrl ?? 'http://localhost:3000',
     DATABASE_URL:
       process.env.DATABASE_URL ??
       (process.env.NODE_ENV === 'production'
