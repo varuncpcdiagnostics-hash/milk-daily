@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { prisma } from '@milk/db';
 import { requireAuth, requirePermission } from '@/auth/rbac';
-import { getRequestId, handleApiError, ok } from '@/http/responses';
+import { AppError, getRequestId, handleApiError, ok } from '@/http/responses';
 import { writeAuditLog } from '@/services/audit.service';
 
 const createCouponSchema = z.object({
@@ -9,6 +9,14 @@ const createCouponSchema = z.object({
   type: z.enum(['PERCENT', 'FLAT_PAISE']),
   value: z.coerce.number().int().positive(),
   minOrderPaise: z.coerce.number().int().nonnegative().default(0),
+});
+
+const patchCouponSchema = z.object({
+  id: z.string().uuid(),
+  code: z.string().trim().min(3).max(24).optional(),
+  type: z.enum(['PERCENT', 'FLAT_PAISE']).optional(),
+  value: z.coerce.number().int().positive().optional(),
+  active: z.boolean().optional(),
 });
 
 export async function GET(req: Request) {
@@ -76,6 +84,75 @@ export async function POST(req: Request) {
     });
 
     return ok({ id: created.id, code: created.code }, { status: 201, requestId });
+  } catch (err) {
+    return handleApiError(err, requestId);
+  }
+}
+
+export async function PATCH(req: Request) {
+  const requestId = getRequestId(req);
+  try {
+    const ctx = await requireAuth(req);
+    requirePermission(ctx, 'marketing.write');
+    const body = patchCouponSchema.parse(await req.json());
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const existing = await tx.coupon.findFirst({ where: { id: body.id, orgId: ctx.user.orgId } });
+      if (!existing) throw new AppError(404, 'COUPON_NOT_FOUND', 'error.notFound');
+
+      const res = await tx.coupon.update({
+        where: { id: existing.id },
+        data: {
+          ...(body.code !== undefined ? { code: body.code.toUpperCase() } : {}),
+          ...(body.type !== undefined ? { type: body.type } : {}),
+          ...(body.value !== undefined ? { value: body.value } : {}),
+          ...(body.active !== undefined ? { active: body.active } : {}),
+        },
+      });
+      await writeAuditLog(tx, {
+        orgId: ctx.user.orgId,
+        actorId: ctx.user.id,
+        action: 'coupon.updated',
+        entityType: 'coupon',
+        entityId: existing.id,
+        afterRedacted: { code: res.code, value: res.value, active: res.active },
+        requestId,
+        reason: 'Updated coupon in admin portal',
+      });
+      return res;
+    });
+
+    return ok({ id: updated.id }, { requestId });
+  } catch (err) {
+    return handleApiError(err, requestId);
+  }
+}
+
+export async function DELETE(req: Request) {
+  const requestId = getRequestId(req);
+  try {
+    const ctx = await requireAuth(req);
+    requirePermission(ctx, 'marketing.write');
+    const { searchParams } = new URL(req.url);
+    const id = searchParams.get('id') ?? (await req.json().catch(() => ({}))).id;
+    if (!id) throw new AppError(400, 'ID_REQUIRED', 'error.validation');
+
+    await prisma.$transaction(async (tx) => {
+      const existing = await tx.coupon.findFirst({ where: { id, orgId: ctx.user.orgId } });
+      if (!existing) throw new AppError(404, 'COUPON_NOT_FOUND', 'error.notFound');
+      await tx.coupon.delete({ where: { id: existing.id } });
+      await writeAuditLog(tx, {
+        orgId: ctx.user.orgId,
+        actorId: ctx.user.id,
+        action: 'coupon.deleted',
+        entityType: 'coupon',
+        entityId: existing.id,
+        requestId,
+        reason: 'Deleted coupon',
+      });
+    });
+
+    return ok({ deleted: true }, { requestId });
   } catch (err) {
     return handleApiError(err, requestId);
   }

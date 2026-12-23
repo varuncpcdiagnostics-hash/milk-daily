@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { prisma } from '@milk/db';
 import { requireAuth, requirePermission } from '@/auth/rbac';
-import { getRequestId, handleApiError, ok } from '@/http/responses';
+import { AppError, getRequestId, handleApiError, ok } from '@/http/responses';
 import { writeAuditLog } from '@/services/audit.service';
 
 const createPoSchema = z.object({
@@ -11,6 +11,12 @@ const createPoSchema = z.object({
   orderedQty: z.coerce.number().int().positive(),
   unitCostPaise: z.coerce.number().int().nonnegative(),
   expectedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+});
+
+const patchPoSchema = z.object({
+  id: z.string().uuid(),
+  state: z.enum(['DRAFT', 'SUBMITTED', 'APPROVED', 'SENT', 'PARTIAL_RECEIPT', 'CLOSED', 'CANCELLED']).optional(),
+  expectedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 
 export async function GET(req: Request) {
@@ -100,6 +106,74 @@ export async function POST(req: Request) {
     });
 
     return ok({ id: po.id, poNo: po.poNo }, { status: 201, requestId });
+  } catch (err) {
+    return handleApiError(err, requestId);
+  }
+}
+
+export async function PATCH(req: Request) {
+  const requestId = getRequestId(req);
+  try {
+    const ctx = await requireAuth(req);
+    requirePermission(ctx, 'procurement.write');
+    const body = patchPoSchema.parse(await req.json());
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const po = await tx.purchaseOrder.findFirst({ where: { id: body.id, orgId: ctx.user.orgId } });
+      if (!po) throw new AppError(404, 'PO_NOT_FOUND', 'error.notFound');
+
+      const res = await tx.purchaseOrder.update({
+        where: { id: po.id },
+        data: {
+          ...(body.state !== undefined ? { state: body.state } : {}),
+          ...(body.expectedDate !== undefined ? { expectedDate: new Date(body.expectedDate) } : {}),
+          ...(body.state === 'APPROVED' ? { approvedBy: ctx.user.id } : {}),
+        },
+      });
+      await writeAuditLog(tx, {
+        orgId: ctx.user.orgId,
+        actorId: ctx.user.id,
+        action: 'purchase_order.updated',
+        entityType: 'purchase_order',
+        entityId: po.id,
+        afterRedacted: { state: res.state },
+        requestId,
+        reason: 'Updated PO in admin portal',
+      });
+      return res;
+    });
+
+    return ok({ id: updated.id, state: updated.state }, { requestId });
+  } catch (err) {
+    return handleApiError(err, requestId);
+  }
+}
+
+export async function DELETE(req: Request) {
+  const requestId = getRequestId(req);
+  try {
+    const ctx = await requireAuth(req);
+    requirePermission(ctx, 'procurement.write');
+    const { searchParams } = new URL(req.url);
+    const id = searchParams.get('id') ?? (await req.json().catch(() => ({}))).id;
+    if (!id) throw new AppError(400, 'ID_REQUIRED', 'error.validation');
+
+    await prisma.$transaction(async (tx) => {
+      const po = await tx.purchaseOrder.findFirst({ where: { id, orgId: ctx.user.orgId } });
+      if (!po) throw new AppError(404, 'PO_NOT_FOUND', 'error.notFound');
+      await tx.purchaseOrder.delete({ where: { id: po.id } });
+      await writeAuditLog(tx, {
+        orgId: ctx.user.orgId,
+        actorId: ctx.user.id,
+        action: 'purchase_order.deleted',
+        entityType: 'purchase_order',
+        entityId: po.id,
+        requestId,
+        reason: 'Deleted PO',
+      });
+    });
+
+    return ok({ deleted: true }, { requestId });
   } catch (err) {
     return handleApiError(err, requestId);
   }

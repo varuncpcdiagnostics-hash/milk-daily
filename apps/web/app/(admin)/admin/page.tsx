@@ -12,6 +12,7 @@ import type {
 } from '@milk/contracts';
 import { formatInrPaise } from '@milk/i18n';
 import { BrandMark, Button, LanguageSwitcher, StatusChip, useAppLocale } from '@/components/ui';
+import { AdminCrudModal, type CrudField } from '@/components/AdminCrudModal';
 import {
   Activity,
   BarChart3,
@@ -22,15 +23,15 @@ import {
   HeadphonesIcon,
   KeyRound,
   LogOut,
-  MapPin,
   Megaphone,
   Menu,
   Package,
+  Pencil,
   Plus,
   Search,
   Settings,
-  ShieldCheck,
   ShoppingBag,
+  Trash2,
   Truck,
   Users,
   Warehouse,
@@ -68,6 +69,7 @@ interface CustomerRow {
   phoneE164: string;
   locale: string;
   billingMode: string;
+  creditLimitPaise: string;
   walletBalancePaise: string;
   status: string;
   subscriptionCount: number;
@@ -78,6 +80,7 @@ interface CustomerRow {
 interface AdminProductRow {
   id: string;
   slug: string;
+  active: boolean;
   nameEn: string;
   nameTa: string;
   nameMl: string;
@@ -86,8 +89,10 @@ interface AdminProductRow {
 
 interface SubscriptionRow {
   id: string;
+  customerId: string;
   customerName: string;
   customerNo: string;
+  variantId: string;
   productName: string;
   sku: string;
   state: string;
@@ -95,7 +100,6 @@ interface SubscriptionRow {
   startDate: string;
   frequency: string;
   quantity: number;
-  latestPause: string | null;
 }
 
 interface OrderRow {
@@ -133,6 +137,7 @@ interface QcBatchRow {
 
 interface StockBalanceRow {
   id: string;
+  hubId: string;
   hubName: string;
   lotNo: string;
   sku: string;
@@ -150,11 +155,13 @@ interface RouteRunRow {
   hubName: string;
   serviceDate: string;
   state: string;
+  agentId: string | null;
   agentCode: string;
   stopCount: number;
 }
 
 interface FinancePayload {
+  customers: Array<{ id: string; name: string }>;
   wallets: Array<{ id: string; customerName: string; customerNo: string; balancePaise: string; reservedPaise: string }>;
   invoices: Array<{ id: string; invoiceNo: string; customerName: string; period: string; totalPaise: string; state: string; dueDate: string }>;
   accounts: Array<{ id: string; accountCode: string; name: string; type: string }>;
@@ -203,6 +210,14 @@ interface OrgSettingsPayload {
   allowMonthlyCreditForApprovedOnly: boolean;
 }
 
+interface ModalState {
+  title: string;
+  submitLabel?: string;
+  fields: CrudField[];
+  initialValues: Record<string, string>;
+  onSubmit: (values: Record<string, string>) => Promise<void>;
+}
+
 const ADMIN_NAV_ITEMS: NavItem[] = [
   { key: 'dashboard', labelKey: 'admin.sidebar.dashboard' },
   { key: 'customers', labelKey: 'admin.sidebar.customers', requiredPermission: 'customers.read' },
@@ -232,7 +247,7 @@ export default function AdminPortalPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Module states
+  // Module datasets
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
   const [roles, setRoles] = useState<RoleSummary[]>([]);
   const [serviceAreas, setServiceAreas] = useState<ServiceAreaRow[]>([]);
@@ -242,8 +257,14 @@ export default function AdminPortalPage() {
   const [subscriptions, setSubscriptions] = useState<SubscriptionRow[]>([]);
   const [orders, setOrders] = useState<OrderRow[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PoRow[]>([]);
+  const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([]);
+  const [hubs, setHubs] = useState<Array<{ id: string; name: string }>>([]);
+  const [variants, setVariants] = useState<Array<{ id: string; sku: string }>>([]);
   const [qcBatches, setQcBatches] = useState<QcBatchRow[]>([]);
   const [stockBalances, setStockBalances] = useState<StockBalanceRow[]>([]);
+  const [stockBatchesList, setStockBatchesList] = useState<Array<{ id: string; lotNo: string; sku: string }>>([]);
+  const [routes, setRoutes] = useState<Array<{ id: string; name: string }>>([]);
+  const [agents, setAgents] = useState<Array<{ id: string; employeeCode: string }>>([]);
   const [routeRuns, setRouteRuns] = useState<RouteRunRow[]>([]);
   const [finance, setFinance] = useState<FinancePayload | null>(null);
   const [coupons, setCoupons] = useState<CouponRow[]>([]);
@@ -261,24 +282,10 @@ export default function AdminPortalPage() {
   const [settingsReason, setSettingsReason] = useState('Updated pilot policy');
   const [savingSettings, setSavingSettings] = useState(false);
 
-  // Quick creation forms
-  const [showCreateUser, setShowCreateUser] = useState(false);
-  const [newPhone, setNewPhone] = useState('+919000000222');
-  const [newEmail, setNewEmail] = useState('');
-  const [newName, setNewName] = useState('');
-  const [newPassword, setNewPassword] = useState('PilotDev!2026');
-  const [newRoleCode, setNewRoleCode] = useState<ActorRoleCode>('WAREHOUSE_STAFF');
-  const [formError, setFormError] = useState<string | null>(null);
-
-  const [couponCode, setCouponCode] = useState('');
-  const [couponValue, setCouponValue] = useState('15');
-
-  const [newAreaName, setNewAreaName] = useState('');
-  const [newAreaPin, setNewAreaPin] = useState('');
-
-  const [newProdSku, setNewProdSku] = useState('');
-  const [newProdName, setNewProdName] = useState('');
-  const [newProdPrice, setNewProdPrice] = useState('4500');
+  // Unified Add/Edit Modal
+  const [modal, setModal] = useState<ModalState | null>(null);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [modalBusy, setModalBusy] = useState(false);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -320,19 +327,48 @@ export default function AdminPortalPage() {
     }
     if (me.permissions.includes('procurement.read')) {
       tasks.push(
-        fetchJson('/api/v1/admin/procurement').then((d) => d?.data && setPurchaseOrders(d.data.purchaseOrders ?? []))
+        fetchJson('/api/v1/admin/procurement').then((d) => {
+          if (d?.data) {
+            setPurchaseOrders(d.data.purchaseOrders ?? []);
+            setSuppliers(d.data.suppliers ?? []);
+            setHubs(d.data.hubs ?? []);
+            setVariants(d.data.variants ?? []);
+          }
+        })
       );
     }
     if (me.permissions.includes('qc.inspect')) {
-      tasks.push(fetchJson('/api/v1/admin/qc').then((d) => d?.data && setQcBatches(d.data)));
+      tasks.push(
+        fetchJson('/api/v1/admin/qc').then((d) => {
+          if (d?.data) {
+            setQcBatches(d.data.batches ?? []);
+            if (d.data.suppliers) setSuppliers(d.data.suppliers);
+            if (d.data.variants) setVariants(d.data.variants);
+          }
+        })
+      );
     }
     if (me.permissions.includes('inventory.read')) {
       tasks.push(
-        fetchJson('/api/v1/admin/inventory').then((d) => d?.data && setStockBalances(d.data.balances ?? []))
+        fetchJson('/api/v1/admin/inventory').then((d) => {
+          if (d?.data) {
+            setStockBalances(d.data.balances ?? []);
+            setStockBatchesList(d.data.batches ?? []);
+            if (d.data.hubs) setHubs(d.data.hubs);
+          }
+        })
       );
     }
     if (me.permissions.includes('routes.read')) {
-      tasks.push(fetchJson('/api/v1/admin/deliveries').then((d) => d?.data && setRouteRuns(d.data.runs ?? [])));
+      tasks.push(
+        fetchJson('/api/v1/admin/deliveries').then((d) => {
+          if (d?.data) {
+            setRouteRuns(d.data.runs ?? []);
+            setRoutes(d.data.routes ?? []);
+            setAgents(d.data.agents ?? []);
+          }
+        })
+      );
     }
     if (me.permissions.includes('finance.read')) {
       tasks.push(fetchJson('/api/v1/admin/finance').then((d) => d?.data && setFinance(d.data)));
@@ -341,7 +377,9 @@ export default function AdminPortalPage() {
       tasks.push(fetchJson('/api/v1/admin/marketing').then((d) => d?.data && setCoupons(d.data)));
     }
     if (me.permissions.includes('support.read')) {
-      tasks.push(fetchJson('/api/v1/admin/support').then((d) => d?.data && setTickets(d.data)));
+      tasks.push(
+        fetchJson('/api/v1/admin/support').then((d) => d?.data && setTickets(d.data.tickets ?? []))
+      );
     }
     if (me.permissions.includes('reports.read')) {
       tasks.push(fetchJson('/api/v1/admin/reports').then((d) => d?.data && setReports(d.data)));
@@ -384,6 +422,51 @@ export default function AdminPortalPage() {
       .finally(() => setLoading(false));
   }, [router, loadAll]);
 
+  async function apiMutate(
+    url: string,
+    method: 'POST' | 'PATCH' | 'DELETE',
+    body: Record<string, unknown>,
+    successMsg: string
+  ) {
+    setModalError(null);
+    setModalBusy(true);
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(body),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setModalError(json?.error?.message ?? tr(json?.error?.messageKey ?? 'error.validation'));
+        return false;
+      }
+      setModal(null);
+      notify(successMsg);
+      if (user) await loadAll(user);
+      return true;
+    } catch {
+      setModalError(tr('error.generic'));
+      return false;
+    } finally {
+      setModalBusy(false);
+    }
+  }
+
+  async function handleDelete(url: string, label: string) {
+    if (!window.confirm(`Delete or deactivate "${label}"?`)) return;
+    const res = await fetch(url, { method: 'DELETE', credentials: 'include' });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      notify(json?.error?.message ?? 'Action blocked by policy.');
+      return;
+    }
+    const mode = json?.data?.mode ? ` (${json.data.mode})` : '';
+    notify(`Removed "${label}"${mode}.`);
+    if (user) await loadAll(user);
+  }
+
   async function handleLogout() {
     await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'include' });
     router.replace('/admin/login');
@@ -416,182 +499,6 @@ export default function AdminPortalPage() {
     }
   }
 
-  async function handleCreateUser(e: React.FormEvent) {
-    e.preventDefault();
-    setFormError(null);
-    const res = await fetch('/api/v1/admin/users', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({
-        phoneE164: newPhone,
-        email: newEmail || undefined,
-        name: newName,
-        password: newPassword || undefined,
-        roleCode: newRoleCode,
-        reason: 'Created in Operations Portal',
-        locale,
-      }),
-    });
-    const json = await res.json();
-    if (!res.ok) {
-      setFormError(tr(json?.error?.messageKey ?? 'error.validation'));
-    } else {
-      setShowCreateUser(false);
-      setNewName('');
-      setNewEmail('');
-      notify('Staff user created & audited.');
-      if (user) await loadAll(user);
-    }
-  }
-
-  async function handleSubAction(subscriptionId: string, action: 'PAUSE' | 'RESUME' | 'CANCEL') {
-    const res = await fetch('/api/v1/admin/subscriptions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ subscriptionId, action }),
-    });
-    if (res.ok && user) {
-      notify(`Subscription ${action.toLowerCase()}d.`);
-      await loadAll(user);
-    }
-  }
-
-  async function handleOrderState(orderId: string, fulfillmentState: string) {
-    const res = await fetch('/api/v1/admin/orders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ orderId, fulfillmentState }),
-    });
-    if (res.ok && user) {
-      notify(`Order updated to ${fulfillmentState}.`);
-      await loadAll(user);
-    }
-  }
-
-  async function handleQcDecision(batchId: string, qualityState: 'RELEASED' | 'QUARANTINED') {
-    const res = await fetch('/api/v1/admin/qc', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ batchId, qualityState }),
-    });
-    if (res.ok && user) {
-      notify(`Batch marked ${qualityState}.`);
-      await loadAll(user);
-    }
-  }
-
-  async function handleStockAdjust(balanceId: string, deltaOnHand: number) {
-    const res = await fetch('/api/v1/admin/inventory', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ balanceId, deltaOnHand, reason: 'Cycle count adjustment' }),
-    });
-    if (res.ok && user) {
-      notify(`Stock adjusted (${deltaOnHand > 0 ? `+${deltaOnHand}` : deltaOnHand}).`);
-      await loadAll(user);
-    }
-  }
-
-  async function handleRouteState(runId: string, state: string) {
-    const res = await fetch('/api/v1/admin/deliveries', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ runId, state }),
-    });
-    if (res.ok && user) {
-      notify(`Route run ${state}.`);
-      await loadAll(user);
-    }
-  }
-
-  async function handleTicketStatus(ticketId: string, status: string) {
-    const res = await fetch('/api/v1/admin/support', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ ticketId, status }),
-    });
-    if (res.ok && user) {
-      notify(`Ticket marked ${status}.`);
-      await loadAll(user);
-    }
-  }
-
-  async function handleCreateCoupon(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await fetch('/api/v1/admin/marketing', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({ code: couponCode, type: 'PERCENT', value: Number(couponValue) }),
-    });
-    if (res.ok && user) {
-      setCouponCode('');
-      notify('Coupon created.');
-      await loadAll(user);
-    }
-  }
-
-  async function handleCreateArea(e: React.FormEvent) {
-    e.preventDefault();
-    const hubId = serviceAreas[0]?.hub.id;
-    if (!hubId) return;
-    const res = await fetch('/api/v1/admin/service-areas', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({
-        hubId,
-        name: newAreaName,
-        pin: newAreaPin,
-        cutoffLocal: '21:00',
-        deliveryWindow: '05:30-07:30',
-        reason: 'Added from Operations Portal',
-      }),
-    });
-    if (res.ok && user) {
-      setNewAreaName('');
-      setNewAreaPin('');
-      notify('Service area added.');
-      await loadAll(user);
-    }
-  }
-
-  async function handleCreateProduct(e: React.FormEvent) {
-    e.preventDefault();
-    const catId = adminCategories[0]?.id;
-    if (!catId) return;
-    const slug = newProdName.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const res = await fetch('/api/v1/admin/products', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'include',
-      body: JSON.stringify({
-        categoryId: catId,
-        sku: newProdSku,
-        slug,
-        nameEn: newProdName,
-        nameTa: newProdName,
-        nameMl: newProdName,
-        packSize: 500,
-        unit: 'ml',
-        amountPaise: Number(newProdPrice),
-      }),
-    });
-    if (res.ok && user) {
-      setNewProdSku('');
-      setNewProdName('');
-      notify('Product SKU created.');
-      await loadAll(user);
-    }
-  }
-
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     if (!q) return users;
@@ -615,6 +522,826 @@ export default function AdminPortalPage() {
   const visibleNav = ADMIN_NAV_ITEMS.filter(
     (item) => !item.requiredPermission || user.permissions.includes(item.requiredPermission)
   );
+
+  // Modal openers per module
+  const openAddCustomer = () =>
+    setModal({
+      title: 'Add Customer',
+      fields: [
+        { name: 'name', label: 'Full Name', required: true },
+        { name: 'phoneE164', label: 'Phone (E.164)', required: true, placeholder: '+919000000301' },
+        {
+          name: 'billingMode',
+          label: 'Billing Mode',
+          type: 'select',
+          options: [
+            { value: 'PREPAID', label: 'Prepaid' },
+            { value: 'MONTHLY_CREDIT', label: 'Monthly Credit' },
+          ],
+        },
+        { name: 'creditLimitPaise', label: 'Credit Limit (paise)', type: 'number' },
+        { name: 'pin', label: 'Chennai PIN', required: true },
+        { name: 'addressLine1', label: 'Address Line 1', required: true },
+      ],
+      initialValues: {
+        name: '',
+        phoneE164: '+919000000301',
+        billingMode: 'PREPAID',
+        creditLimitPaise: '0',
+        pin: '600024',
+        addressLine1: 'Chennai Demo Street',
+      },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/customers', 'POST', v, 'Customer added.');
+      },
+    });
+
+  const openEditCustomer = (c: CustomerRow) =>
+    setModal({
+      title: `Edit Customer (${c.customerNo})`,
+      fields: [
+        { name: 'name', label: 'Full Name', required: true },
+        {
+          name: 'billingMode',
+          label: 'Billing Mode',
+          type: 'select',
+          options: [
+            { value: 'PREPAID', label: 'Prepaid' },
+            { value: 'MONTHLY_CREDIT', label: 'Monthly Credit' },
+          ],
+        },
+        { name: 'creditLimitPaise', label: 'Credit Limit (paise)', type: 'number' },
+        {
+          name: 'status',
+          label: 'Status',
+          type: 'select',
+          options: [
+            { value: 'ACTIVE', label: 'ACTIVE' },
+            { value: 'INACTIVE', label: 'INACTIVE' },
+          ],
+        },
+      ],
+      initialValues: {
+        name: c.name,
+        billingMode: c.billingMode,
+        creditLimitPaise: c.creditLimitPaise,
+        status: c.status,
+      },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/customers', 'PATCH', { id: c.id, ...v }, 'Customer updated.');
+      },
+    });
+
+  const openAddProduct = () =>
+    setModal({
+      title: 'Add Product SKU',
+      fields: [
+        {
+          name: 'categoryId',
+          label: 'Category',
+          type: 'select',
+          options: adminCategories.map((c) => ({ value: c.id, label: c.name })),
+          required: true,
+        },
+        { name: 'sku', label: 'SKU Code', required: true, placeholder: 'NILA-LASSI-200' },
+        { name: 'nameEn', label: 'Name (English)', required: true },
+        { name: 'nameTa', label: 'Name (Tamil)', required: true },
+        { name: 'nameMl', label: 'Name (Malayalam)', required: true },
+        { name: 'packSize', label: 'Pack Size', type: 'number', required: true },
+        { name: 'unit', label: 'Unit (ml / g / pcs)', required: true },
+        { name: 'amountPaise', label: 'Price (paise)', type: 'number', required: true },
+      ],
+      initialValues: {
+        categoryId: adminCategories[0]?.id ?? '',
+        sku: '',
+        nameEn: '',
+        nameTa: '',
+        nameMl: '',
+        packSize: '500',
+        unit: 'ml',
+        amountPaise: '4500',
+      },
+      onSubmit: async (v) => {
+        const slug = (v.nameEn ?? 'sku').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+        await apiMutate('/api/v1/admin/products', 'POST', { ...v, slug }, 'Product SKU added.');
+      },
+    });
+
+  const openEditProduct = (p: AdminProductRow) => {
+    const v = p.variants[0];
+    setModal({
+      title: `Edit Product (${v?.sku ?? p.slug})`,
+      fields: [
+        { name: 'nameEn', label: 'Name (English)', required: true },
+        { name: 'nameTa', label: 'Name (Tamil)', required: true },
+        { name: 'nameMl', label: 'Name (Malayalam)', required: true },
+        { name: 'packSize', label: 'Pack Size', type: 'number', required: true },
+        { name: 'unit', label: 'Unit', required: true },
+        { name: 'amountPaise', label: 'Price (paise)', type: 'number', required: true },
+        {
+          name: 'active',
+          label: 'Active',
+          type: 'select',
+          options: [
+            { value: 'true', label: 'Active' },
+            { value: 'false', label: 'Inactive' },
+          ],
+        },
+      ],
+      initialValues: {
+        nameEn: p.nameEn,
+        nameTa: p.nameTa,
+        nameMl: p.nameMl,
+        packSize: String(v?.packSize ?? 500),
+        unit: v?.unit ?? 'ml',
+        amountPaise: v?.pricePaise ?? '0',
+        active: p.active ? 'true' : 'false',
+      },
+      onSubmit: async (vals) => {
+        await apiMutate(
+          '/api/v1/admin/products',
+          'PATCH',
+          {
+            id: p.id,
+            variantId: v?.id,
+            nameEn: vals.nameEn,
+            nameTa: vals.nameTa,
+            nameMl: vals.nameMl,
+            packSize: Number(vals.packSize),
+            unit: vals.unit,
+            amountPaise: Number(vals.amountPaise),
+            active: vals.active === 'true',
+          },
+          'Product updated.'
+        );
+      },
+    });
+  };
+
+  const openAddSubscription = () =>
+    setModal({
+      title: 'Add Subscription',
+      fields: [
+        {
+          name: 'customerId',
+          label: 'Customer',
+          type: 'select',
+          options: customers.map((c) => ({ value: c.id, label: `${c.name} (${c.customerNo})` })),
+          required: true,
+        },
+        {
+          name: 'variantId',
+          label: 'Product SKU',
+          type: 'select',
+          options: variants.map((v) => ({ value: v.id, label: v.sku })),
+          required: true,
+        },
+        {
+          name: 'frequency',
+          label: 'Frequency',
+          type: 'select',
+          options: [
+            { value: 'DAILY', label: 'DAILY' },
+            { value: 'ALTERNATE', label: 'ALTERNATE' },
+            { value: 'WEEKLY', label: 'WEEKLY' },
+          ],
+        },
+        { name: 'quantity', label: 'Quantity (packs)', type: 'number', required: true },
+        { name: 'startDate', label: 'Start Date', type: 'date', required: true },
+      ],
+      initialValues: {
+        customerId: customers[0]?.id ?? '',
+        variantId: variants[0]?.id ?? '',
+        frequency: 'DAILY',
+        quantity: '1',
+        startDate: '2026-12-25',
+      },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/subscriptions', 'POST', v, 'Subscription created.');
+      },
+    });
+
+  const openEditSubscription = (s: SubscriptionRow) =>
+    setModal({
+      title: `Edit Subscription (${s.customerName})`,
+      fields: [
+        {
+          name: 'frequency',
+          label: 'Frequency',
+          type: 'select',
+          options: [
+            { value: 'DAILY', label: 'DAILY' },
+            { value: 'ALTERNATE', label: 'ALTERNATE' },
+            { value: 'SELECTED_DAYS', label: 'SELECTED_DAYS' },
+            { value: 'WEEKLY', label: 'WEEKLY' },
+          ],
+        },
+        { name: 'quantity', label: 'Quantity (packs)', type: 'number', required: true },
+        {
+          name: 'state',
+          label: 'State',
+          type: 'select',
+          options: [
+            { value: 'ACTIVE', label: 'ACTIVE' },
+            { value: 'PAUSED', label: 'PAUSED' },
+            { value: 'CANCELLED', label: 'CANCELLED' },
+          ],
+        },
+      ],
+      initialValues: { frequency: s.frequency, quantity: String(s.quantity), state: s.state },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/subscriptions', 'PATCH', { id: s.id, ...v }, 'Subscription updated.');
+      },
+    });
+
+  const openAddOrder = () =>
+    setModal({
+      title: 'Add Manual Order',
+      fields: [
+        {
+          name: 'customerId',
+          label: 'Customer',
+          type: 'select',
+          options: customers.map((c) => ({ value: c.id, label: c.name })),
+          required: true,
+        },
+        {
+          name: 'variantId',
+          label: 'Product SKU',
+          type: 'select',
+          options: variants.map((v) => ({ value: v.id, label: v.sku })),
+          required: true,
+        },
+        { name: 'quantity', label: 'Quantity', type: 'number', required: true },
+        { name: 'serviceDate', label: 'Service Date', type: 'date', required: true },
+      ],
+      initialValues: {
+        customerId: customers[0]?.id ?? '',
+        variantId: variants[0]?.id ?? '',
+        quantity: '2',
+        serviceDate: '2026-12-25',
+      },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/orders', 'POST', v, 'Order created.');
+      },
+    });
+
+  const openEditOrder = (o: OrderRow) =>
+    setModal({
+      title: `Edit Order (${o.orderNo})`,
+      fields: [
+        {
+          name: 'fulfillmentState',
+          label: 'Fulfillment State',
+          type: 'select',
+          options: ['PLANNED', 'LOCKED', 'ALLOCATED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'PARTIAL', 'FAILED', 'CANCELLED'].map(
+            (x) => ({ value: x, label: x })
+          ),
+        },
+        {
+          name: 'paymentState',
+          label: 'Payment State',
+          type: 'select',
+          options: ['UNPAID', 'AUTHORIZED', 'PAID', 'PARTIALLY_PAID', 'REFUNDED'].map((x) => ({ value: x, label: x })),
+        },
+      ],
+      initialValues: { fulfillmentState: o.fulfillmentState, paymentState: o.paymentState },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/orders', 'PATCH', { id: o.id, ...v }, 'Order updated.');
+      },
+    });
+
+  const openAddPo = () =>
+    setModal({
+      title: 'Add Purchase Order',
+      fields: [
+        {
+          name: 'supplierId',
+          label: 'Supplier',
+          type: 'select',
+          options: suppliers.map((s) => ({ value: s.id, label: s.name })),
+          required: true,
+        },
+        {
+          name: 'hubId',
+          label: 'Destination Hub',
+          type: 'select',
+          options: hubs.map((h) => ({ value: h.id, label: h.name })),
+          required: true,
+        },
+        {
+          name: 'variantId',
+          label: 'Product SKU',
+          type: 'select',
+          options: variants.map((v) => ({ value: v.id, label: v.sku })),
+          required: true,
+        },
+        { name: 'orderedQty', label: 'Ordered Qty (packs)', type: 'number', required: true },
+        { name: 'unitCostPaise', label: 'Unit Cost (paise)', type: 'number', required: true },
+        { name: 'expectedDate', label: 'Expected Date', type: 'date', required: true },
+      ],
+      initialValues: {
+        supplierId: suppliers[0]?.id ?? '',
+        hubId: hubs[0]?.id ?? '',
+        variantId: variants[0]?.id ?? '',
+        orderedQty: '100',
+        unitCostPaise: '2500',
+        expectedDate: '2026-12-25',
+      },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/procurement', 'POST', v, 'Purchase order created.');
+      },
+    });
+
+  const openEditPo = (po: PoRow) =>
+    setModal({
+      title: `Edit PO (${po.poNo})`,
+      fields: [
+        {
+          name: 'state',
+          label: 'State',
+          type: 'select',
+          options: ['DRAFT', 'SUBMITTED', 'APPROVED', 'SENT', 'PARTIAL_RECEIPT', 'CLOSED', 'CANCELLED'].map((x) => ({
+            value: x,
+            label: x,
+          })),
+        },
+        { name: 'expectedDate', label: 'Expected Date', type: 'date', required: true },
+      ],
+      initialValues: { state: po.state, expectedDate: po.expectedDate },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/procurement', 'PATCH', { id: po.id, ...v }, 'PO updated.');
+      },
+    });
+
+  const openAddQcBatch = () =>
+    setModal({
+      title: 'Add Stock Batch (QC Quarantine)',
+      fields: [
+        {
+          name: 'supplierId',
+          label: 'Supplier',
+          type: 'select',
+          options: suppliers.map((s) => ({ value: s.id, label: s.name })),
+          required: true,
+        },
+        {
+          name: 'variantId',
+          label: 'Product SKU',
+          type: 'select',
+          options: variants.map((v) => ({ value: v.id, label: v.sku })),
+          required: true,
+        },
+        { name: 'lotNo', label: 'Lot No', required: true, placeholder: 'LOT-20261224-B' },
+        { name: 'expiresOn', label: 'Expiry Date', type: 'date', required: true },
+        { name: 'costPaise', label: 'Unit Cost (paise)', type: 'number', required: true },
+      ],
+      initialValues: {
+        supplierId: suppliers[0]?.id ?? '',
+        variantId: variants[0]?.id ?? '',
+        lotNo: `LOT-${Date.now().toString().slice(-6)}`,
+        expiresOn: '2026-12-27',
+        costPaise: '2500',
+      },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/qc', 'POST', v, 'Batch logged in quarantine.');
+      },
+    });
+
+  const openEditQcBatch = (b: QcBatchRow) =>
+    setModal({
+      title: `Edit QC (${b.lotNo})`,
+      fields: [
+        {
+          name: 'qualityState',
+          label: 'Quality State',
+          type: 'select',
+          options: ['QUARANTINED', 'RELEASED', 'REJECTED', 'EXPIRED'].map((x) => ({ value: x, label: x })),
+        },
+        { name: 'fatPct', label: 'Fat %', type: 'number' },
+        { name: 'snfPct', label: 'SNF %', type: 'number' },
+        { name: 'temperatureC', label: 'Temperature (°C)', type: 'number' },
+      ],
+      initialValues: {
+        qualityState: b.qualityState,
+        fatPct: String(b.latestCheck?.fatPct ?? 4.2),
+        snfPct: String(b.latestCheck?.snfPct ?? 8.5),
+        temperatureC: String(b.latestCheck?.temperatureC ?? 3.9),
+      },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/qc', 'PATCH', { id: b.id, ...v }, 'QC updated.');
+      },
+    });
+
+  const openAddStock = () =>
+    setModal({
+      title: 'Add / Receive Hub Stock',
+      fields: [
+        {
+          name: 'hubId',
+          label: 'Hub',
+          type: 'select',
+          options: hubs.map((h) => ({ value: h.id, label: h.name })),
+          required: true,
+        },
+        {
+          name: 'batchId',
+          label: 'Batch Lot',
+          type: 'select',
+          options: stockBatchesList.map((b) => ({ value: b.id, label: `${b.lotNo} (${b.sku})` })),
+          required: true,
+        },
+        { name: 'onHand', label: 'Quantity (packs)', type: 'number', required: true },
+      ],
+      initialValues: { hubId: hubs[0]?.id ?? '', batchId: stockBatchesList[0]?.id ?? '', onHand: '50' },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/inventory', 'POST', v, 'Hub stock received.');
+      },
+    });
+
+  const openEditStock = (s: StockBalanceRow) =>
+    setModal({
+      title: `Edit Stock (${s.hubName} · ${s.lotNo})`,
+      fields: [
+        { name: 'targetOnHand', label: `Target On-Hand (min ${s.reserved} reserved)`, type: 'number', required: true },
+        { name: 'reason', label: 'Audit Reason', required: true },
+      ],
+      initialValues: { targetOnHand: String(s.onHand), reason: 'Physical stock count' },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/inventory', 'PATCH', { id: s.id, ...v }, 'Stock count updated.');
+      },
+    });
+
+  const openAddArea = () =>
+    setModal({
+      title: 'Add Service Area',
+      fields: [
+        {
+          name: 'hubId',
+          label: 'Assigned Hub',
+          type: 'select',
+          options: hubs.map((h) => ({ value: h.id, label: h.name })),
+          required: true,
+        },
+        { name: 'name', label: 'Area Name', required: true, placeholder: 'Adyar' },
+        { name: 'pin', label: '6-Digit PIN', required: true, placeholder: '600020' },
+        { name: 'cutoffLocal', label: 'Cutoff (IST HH:MM)', required: true },
+        { name: 'deliveryWindow', label: 'Delivery Window', required: true },
+      ],
+      initialValues: {
+        hubId: hubs[0]?.id ?? serviceAreas[0]?.hub.id ?? '',
+        name: '',
+        pin: '',
+        cutoffLocal: '21:00',
+        deliveryWindow: '05:30-07:30',
+      },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/service-areas', 'POST', { ...v, reason: 'Added in portal' }, 'Service area added.');
+      },
+    });
+
+  const openEditArea = (a: ServiceAreaRow) =>
+    setModal({
+      title: `Edit Service Area (${a.name})`,
+      fields: [
+        { name: 'name', label: 'Area Name', required: true },
+        { name: 'pin', label: '6-Digit PIN', required: true },
+        { name: 'cutoffLocal', label: 'Cutoff (IST HH:MM)', required: true },
+        { name: 'deliveryWindow', label: 'Delivery Window', required: true },
+        {
+          name: 'status',
+          label: 'Status',
+          type: 'select',
+          options: [
+            { value: 'ACTIVE', label: 'ACTIVE' },
+            { value: 'INACTIVE', label: 'INACTIVE' },
+          ],
+        },
+      ],
+      initialValues: {
+        name: a.name,
+        pin: a.pin,
+        cutoffLocal: a.cutoffLocal,
+        deliveryWindow: a.deliveryWindow,
+        status: a.status,
+      },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/service-areas', 'PATCH', { id: a.id, ...v }, 'Service area updated.');
+      },
+    });
+
+  const openAddRun = () =>
+    setModal({
+      title: 'Add Route Run',
+      fields: [
+        {
+          name: 'routeId',
+          label: 'Route',
+          type: 'select',
+          options: routes.map((r) => ({ value: r.id, label: r.name })),
+          required: true,
+        },
+        {
+          name: 'agentId',
+          label: 'Delivery Rider',
+          type: 'select',
+          options: [{ value: '', label: 'Unassigned' }, ...agents.map((a) => ({ value: a.id, label: a.employeeCode }))],
+        },
+        { name: 'serviceDate', label: 'Service Date', type: 'date', required: true },
+        { name: 'runNo', label: 'Run Number', required: true },
+      ],
+      initialValues: {
+        routeId: routes[0]?.id ?? '',
+        agentId: agents[0]?.id ?? '',
+        serviceDate: '2026-12-25',
+        runNo: `RUN-${Date.now().toString().slice(-3)}`,
+      },
+      onSubmit: async (v) => {
+        await apiMutate(
+          '/api/v1/admin/deliveries',
+          'POST',
+          { ...v, agentId: v.agentId || undefined },
+          'Route run created.'
+        );
+      },
+    });
+
+  const openEditRun = (run: RouteRunRow) =>
+    setModal({
+      title: `Edit Route Run (${run.runNo})`,
+      fields: [
+        {
+          name: 'state',
+          label: 'Run State',
+          type: 'select',
+          options: ['PLANNED', 'DISPATCHED', 'COMPLETED', 'CLOSED'].map((x) => ({ value: x, label: x })),
+        },
+        {
+          name: 'agentId',
+          label: 'Assigned Rider',
+          type: 'select',
+          options: [{ value: '', label: 'Unassigned' }, ...agents.map((a) => ({ value: a.id, label: a.employeeCode }))],
+        },
+      ],
+      initialValues: { state: run.state, agentId: run.agentId ?? '' },
+      onSubmit: async (v) => {
+        await apiMutate(
+          '/api/v1/admin/deliveries',
+          'PATCH',
+          { id: run.id, state: v.state, agentId: v.agentId || null },
+          'Route run updated.'
+        );
+      },
+    });
+
+  const openAddInvoice = () =>
+    setModal({
+      title: 'Add Customer Invoice',
+      fields: [
+        {
+          name: 'customerId',
+          label: 'Customer',
+          type: 'select',
+          options: (finance?.customers ?? customers).map((c) => ({ value: c.id, label: c.name })),
+          required: true,
+        },
+        { name: 'totalPaise', label: 'Total Amount (paise)', type: 'number', required: true },
+        { name: 'dueDate', label: 'Due Date', type: 'date', required: true },
+      ],
+      initialValues: {
+        customerId: (finance?.customers[0]?.id ?? customers[0]?.id) ?? '',
+        totalPaise: '64000',
+        dueDate: '2026-12-31',
+      },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/finance', 'POST', v, 'Invoice issued.');
+      },
+    });
+
+  const openEditInvoice = (inv: FinancePayload['invoices'][number]) =>
+    setModal({
+      title: `Edit Invoice (${inv.invoiceNo})`,
+      fields: [
+        {
+          name: 'state',
+          label: 'Invoice State',
+          type: 'select',
+          options: ['ISSUED', 'PAID', 'PARTIALLY_PAID', 'VOID'].map((x) => ({ value: x, label: x })),
+        },
+        { name: 'dueDate', label: 'Due Date', type: 'date', required: true },
+      ],
+      initialValues: { state: inv.state, dueDate: inv.dueDate },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/finance', 'PATCH', { id: inv.id, ...v }, 'Invoice updated.');
+      },
+    });
+
+  const openAddJournal = () =>
+    setModal({
+      title: 'Post Balanced Journal Entry',
+      fields: [
+        {
+          name: 'debitAccountId',
+          label: 'Debit Account',
+          type: 'select',
+          options: (finance?.accounts ?? []).map((a) => ({ value: a.id, label: `${a.accountCode} · ${a.name}` })),
+          required: true,
+        },
+        {
+          name: 'creditAccountId',
+          label: 'Credit Account',
+          type: 'select',
+          options: (finance?.accounts ?? []).map((a) => ({ value: a.id, label: `${a.accountCode} · ${a.name}` })),
+          required: true,
+        },
+        { name: 'amountPaise', label: 'Amount (paise)', type: 'number', required: true },
+        { name: 'description', label: 'Description', required: true },
+      ],
+      initialValues: {
+        debitAccountId: finance?.accounts[0]?.id ?? '',
+        creditAccountId: finance?.accounts[1]?.id ?? finance?.accounts[0]?.id ?? '',
+        amountPaise: '50000',
+        description: 'Manual settlement adjustment',
+      },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/finance', 'POST', v, 'Balanced journal posted.');
+      },
+    });
+
+  const openAddCoupon = () =>
+    setModal({
+      title: 'Add Marketing Coupon',
+      fields: [
+        { name: 'code', label: 'Coupon Code', required: true, placeholder: 'PONGAL20' },
+        {
+          name: 'type',
+          label: 'Type',
+          type: 'select',
+          options: [
+            { value: 'PERCENT', label: 'Percentage (%)' },
+            { value: 'FLAT_PAISE', label: 'Flat (paise)' },
+          ],
+        },
+        { name: 'value', label: 'Value (% or paise)', type: 'number', required: true },
+      ],
+      initialValues: { code: '', type: 'PERCENT', value: '15' },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/marketing', 'POST', v, 'Coupon created.');
+      },
+    });
+
+  const openEditCoupon = (c: CouponRow) =>
+    setModal({
+      title: `Edit Coupon (${c.code})`,
+      fields: [
+        { name: 'code', label: 'Code', required: true },
+        { name: 'value', label: 'Value', type: 'number', required: true },
+        {
+          name: 'active',
+          label: 'Active',
+          type: 'select',
+          options: [
+            { value: 'true', label: 'Active' },
+            { value: 'false', label: 'Inactive' },
+          ],
+        },
+      ],
+      initialValues: { code: c.code, value: String(c.value), active: c.active ? 'true' : 'false' },
+      onSubmit: async (v) => {
+        await apiMutate(
+          '/api/v1/admin/marketing',
+          'PATCH',
+          { id: c.id, code: v.code, value: Number(v.value), active: v.active === 'true' },
+          'Coupon updated.'
+        );
+      },
+    });
+
+  const openAddTicket = () =>
+    setModal({
+      title: 'Create Support Ticket',
+      fields: [
+        {
+          name: 'customerId',
+          label: 'Customer',
+          type: 'select',
+          options: customers.map((c) => ({ value: c.id, label: c.name })),
+          required: true,
+        },
+        { name: 'subject', label: 'Subject', required: true },
+        {
+          name: 'category',
+          label: 'Category',
+          type: 'select',
+          options: ['MISSED_DELIVERY', 'SPOILAGE', 'BILL_ISSUE', 'OTHER'].map((x) => ({ value: x, label: x })),
+        },
+        {
+          name: 'priority',
+          label: 'Priority',
+          type: 'select',
+          options: ['LOW', 'MEDIUM', 'HIGH', 'URGENT'].map((x) => ({ value: x, label: x })),
+        },
+      ],
+      initialValues: { customerId: customers[0]?.id ?? '', subject: '', category: 'OTHER', priority: 'MEDIUM' },
+      onSubmit: async (v) => {
+        await apiMutate('/api/v1/admin/support', 'POST', v, 'Support ticket created.');
+      },
+    });
+
+  const openEditTicket = (t: TicketRow) =>
+    setModal({
+      title: 'Edit Support Ticket',
+      fields: [
+        { name: 'subject', label: 'Subject', required: true },
+        {
+          name: 'priority',
+          label: 'Priority',
+          type: 'select',
+          options: ['LOW', 'MEDIUM', 'HIGH', 'URGENT'].map((x) => ({ value: x, label: x })),
+        },
+        {
+          name: 'status',
+          label: 'Status',
+          type: 'select',
+          options: ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'].map((x) => ({ value: x, label: x })),
+        },
+        { name: 'replyBody', label: 'Public Reply (optional)' },
+      ],
+      initialValues: { subject: t.subject, priority: t.priority, status: t.status, replyBody: '' },
+      onSubmit: async (v) => {
+        await apiMutate(
+          '/api/v1/admin/support',
+          'PATCH',
+          { id: t.id, subject: v.subject, priority: v.priority, status: v.status, replyBody: v.replyBody || undefined },
+          'Ticket updated.'
+        );
+      },
+    });
+
+  const openAddUser = () =>
+    setModal({
+      title: 'Add Staff User',
+      fields: [
+        { name: 'name', label: 'Full Name', required: true },
+        { name: 'phoneE164', label: 'Phone (E.164)', required: true },
+        { name: 'email', label: 'Email (optional)', type: 'email' },
+        {
+          name: 'roleCode',
+          label: 'Role',
+          type: 'select',
+          options: roles.filter((r) => r.code !== 'CUSTOMER').map((r) => ({ value: r.code, label: r.name })),
+        },
+        { name: 'password', label: 'Password', type: 'password', required: true },
+      ],
+      initialValues: {
+        name: '',
+        phoneE164: '+919000000222',
+        email: '',
+        roleCode: 'WAREHOUSE_STAFF',
+        password: 'PilotDev!2026',
+      },
+      onSubmit: async (v) => {
+        await apiMutate(
+          '/api/v1/admin/users',
+          'POST',
+          { ...v, email: v.email || undefined, reason: 'Added in portal', locale },
+          'Staff user created.'
+        );
+      },
+    });
+
+  const openEditUser = (u: AdminUserSummary) =>
+    setModal({
+      title: `Edit User (${u.phoneE164})`,
+      fields: [
+        { name: 'email', label: 'Email', type: 'email' },
+        {
+          name: 'status',
+          label: 'Status',
+          type: 'select',
+          options: ['ACTIVE', 'SUSPENDED', 'DISABLED'].map((x) => ({ value: x, label: x })),
+        },
+        {
+          name: 'roleCode',
+          label: 'Primary Role',
+          type: 'select',
+          options: roles.map((r) => ({ value: r.code, label: r.name })),
+        },
+      ],
+      initialValues: {
+        email: u.email ?? '',
+        status: u.status,
+        roleCode: u.roles[0]?.roleCode ?? 'CUSTOMER',
+      },
+      onSubmit: async (v) => {
+        await apiMutate(
+          '/api/v1/admin/users',
+          'PATCH',
+          { id: u.id, email: v.email || null, status: v.status, roleCode: v.roleCode },
+          'User updated.'
+        );
+      },
+    });
 
   const sidebarContent = (
     <>
@@ -705,8 +1432,7 @@ export default function AdminPortalPage() {
                 <StatusChip label={`${user.permissions.length} perms`} tone="green" />
               </div>
               <div className="text-xs text-[#20352B]/60">
-                {tr(`admin.sidebar.${activeTab}`)} ·{' '}
-                {user.roles.map((r) => `${r.roleCode}${r.hubName ? ` (${r.hubName})` : ''}`).join(', ')}
+                {tr(`admin.sidebar.${activeTab}`)} · Full CRUD (Add / Edit / Delete) enabled
               </div>
             </div>
           </div>
@@ -739,12 +1465,10 @@ export default function AdminPortalPage() {
                   <div className="text-xs font-bold uppercase tracking-wider text-[#F5C66B]">
                     Chennai Pilot · Live Neon Operations
                   </div>
-                  <h1 className="mt-1 text-2xl font-extrabold">
-                    {settings?.orgName ?? tr('brand.name')}
-                  </h1>
+                  <h1 className="mt-1 text-2xl font-extrabold">{settings?.orgName ?? tr('brand.name')}</h1>
                   <p className="mt-1 text-xs text-white/85">
                     Cutoff {settings?.defaultCutoffLocal ?? '21:00'} IST · Window{' '}
-                    {settings?.defaultDeliveryWindow ?? '05:30-07:30'} · All 16 RBAC modules active
+                    {settings?.defaultDeliveryWindow ?? '05:30-07:30'} · Add, Edit & Delete enabled across all modules
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -764,7 +1488,7 @@ export default function AdminPortalPage() {
             </section>
           )}
 
-          {/* Dashboard KPI Cards */}
+          {/* KPI Summary */}
           {(activeTab === 'dashboard' || activeTab === 'reports') && (
             <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-2xl border border-[#286344]/10 bg-white p-5 shadow-2xs">
@@ -809,21 +1533,26 @@ export default function AdminPortalPage() {
           {/* Customers Tab */}
           {activeTab === 'customers' && (
             <section className="rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
-              <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
-                <Users className="h-4 w-4 text-[#286344]" />
-                Customers ({customers.length})
-              </h2>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <Users className="h-4 w-4 text-[#286344]" />
+                  Customers ({customers.length})
+                </h2>
+                <Button onClick={openAddCustomer} className="min-h-[38px] px-3 py-1 text-xs">
+                  <Plus className="h-3.5 w-3.5" /> Add Customer
+                </Button>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-[#286344]/12 text-[#20352B]/60">
-                      <th className="py-2 pr-4">Customer No</th>
+                      <th className="py-2 pr-4">No</th>
                       <th className="py-2 pr-4">Name</th>
                       <th className="py-2 pr-4">Phone</th>
                       <th className="py-2 pr-4">Billing</th>
                       <th className="py-2 pr-4">Wallet</th>
-                      <th className="py-2 pr-4">Subs / Orders</th>
-                      <th className="py-2">Address PIN</th>
+                      <th className="py-2 pr-4">Status</th>
+                      <th className="py-2">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -832,16 +1561,19 @@ export default function AdminPortalPage() {
                         <td className="py-2.5 pr-4 font-mono">{c.customerNo}</td>
                         <td className="py-2.5 pr-4 font-semibold">{c.name}</td>
                         <td className="py-2.5 pr-4 font-mono">{c.phoneE164}</td>
-                        <td className="py-2.5 pr-4">
-                          <StatusChip label={c.billingMode} tone="neutral" />
-                        </td>
+                        <td className="py-2.5 pr-4"><StatusChip label={c.billingMode} tone="neutral" /></td>
                         <td className="tabular-nums py-2.5 pr-4 font-bold text-[#286344]">
                           {formatInrPaise(c.walletBalancePaise, locale)}
                         </td>
-                        <td className="py-2.5 pr-4">
-                          {c.subscriptionCount} / {c.orderCount}
+                        <td className="py-2.5 pr-4"><StatusChip label={c.status} tone={c.status === 'ACTIVE' ? 'green' : 'amber'} /></td>
+                        <td className="flex gap-1.5 py-2">
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px]" onClick={() => openEditCustomer(c)}>
+                            <Pencil className="h-3 w-3" /> Edit
+                          </Button>
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/customers?id=${c.id}`, c.name)}>
+                            <Trash2 className="h-3 w-3" /> Delete
+                          </Button>
                         </td>
-                        <td className="py-2.5">{c.defaultAddress?.pin ?? '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -852,75 +1584,55 @@ export default function AdminPortalPage() {
 
           {/* Products Tab */}
           {activeTab === 'products' && (
-            <section className="space-y-4">
-              {user.permissions.includes('catalogue.write') && (
-                <form
-                  onSubmit={handleCreateProduct}
-                  className="grid gap-3 rounded-3xl border border-[#286344]/12 bg-white p-5 sm:grid-cols-4"
-                >
-                  <input
-                    value={newProdSku}
-                    onChange={(e) => setNewProdSku(e.target.value)}
-                    placeholder="SKU (e.g. NILA-LASSI-200)"
-                    className="min-h-[42px] rounded-xl border border-[#286344]/20 px-3 text-xs"
-                    required
-                  />
-                  <input
-                    value={newProdName}
-                    onChange={(e) => setNewProdName(e.target.value)}
-                    placeholder="Product Name"
-                    className="min-h-[42px] rounded-xl border border-[#286344]/20 px-3 text-xs"
-                    required
-                  />
-                  <input
-                    type="number"
-                    value={newProdPrice}
-                    onChange={(e) => setNewProdPrice(e.target.value)}
-                    placeholder="Price (paise)"
-                    className="min-h-[42px] rounded-xl border border-[#286344]/20 px-3 text-xs"
-                    required
-                  />
-                  <Button type="submit" className="min-h-[42px] text-xs">
-                    <Plus className="h-3.5 w-3.5" />
-                    Add SKU
-                  </Button>
-                </form>
-              )}
-
-              <div className="rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
-                <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
+            <section className="rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold">
                   <Package className="h-4 w-4 text-[#286344]" />
-                  Multilingual Catalogue ({adminProducts.length} products)
+                  Multilingual Catalogue ({adminProducts.length})
                 </h2>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-[#286344]/12 text-[#20352B]/60">
-                        <th className="py-2 pr-4">SKU</th>
-                        <th className="py-2 pr-4">English</th>
-                        <th className="py-2 pr-4">Tamil</th>
-                        <th className="py-2 pr-4">Malayalam</th>
-                        <th className="py-2">Price</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {adminProducts.map((p) => {
-                        const v = p.variants[0];
-                        return (
-                          <tr key={p.id} className="border-b border-[#286344]/6">
-                            <td className="py-2.5 pr-4 font-mono">{v?.sku ?? '—'}</td>
-                            <td className="py-2.5 pr-4 font-semibold">{p.nameEn}</td>
-                            <td className="py-2.5 pr-4">{p.nameTa}</td>
-                            <td className="py-2.5 pr-4">{p.nameMl}</td>
-                            <td className="tabular-nums py-2.5 font-bold text-[#286344]">
-                              {v ? formatInrPaise(v.pricePaise, locale) : '—'}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+                <Button onClick={openAddProduct} className="min-h-[38px] px-3 py-1 text-xs">
+                  <Plus className="h-3.5 w-3.5" /> Add Product SKU
+                </Button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#286344]/12 text-[#20352B]/60">
+                      <th className="py-2 pr-4">SKU</th>
+                      <th className="py-2 pr-4">English</th>
+                      <th className="py-2 pr-4">Tamil</th>
+                      <th className="py-2 pr-4">Price</th>
+                      <th className="py-2 pr-4">Status</th>
+                      <th className="py-2">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {adminProducts.map((p) => {
+                      const v = p.variants[0];
+                      return (
+                        <tr key={p.id} className="border-b border-[#286344]/6">
+                          <td className="py-2.5 pr-4 font-mono">{v?.sku ?? '—'}</td>
+                          <td className="py-2.5 pr-4 font-semibold">{p.nameEn}</td>
+                          <td className="py-2.5 pr-4">{p.nameTa}</td>
+                          <td className="tabular-nums py-2.5 pr-4 font-bold text-[#286344]">
+                            {v ? formatInrPaise(v.pricePaise, locale) : '—'}
+                          </td>
+                          <td className="py-2.5 pr-4">
+                            <StatusChip label={p.active ? 'ACTIVE' : 'INACTIVE'} tone={p.active ? 'green' : 'amber'} />
+                          </td>
+                          <td className="flex gap-1.5 py-2">
+                            <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px]" onClick={() => openEditProduct(p)}>
+                              <Pencil className="h-3 w-3" /> Edit
+                            </Button>
+                            <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/products?id=${p.id}`, p.nameEn)}>
+                              <Trash2 className="h-3 w-3" /> Delete
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             </section>
           )}
@@ -928,10 +1640,15 @@ export default function AdminPortalPage() {
           {/* Subscriptions Tab */}
           {activeTab === 'subscriptions' && (
             <section className="rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
-              <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
-                <CalendarClock className="h-4 w-4 text-[#286344]" />
-                Subscriptions ({subscriptions.length})
-              </h2>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <CalendarClock className="h-4 w-4 text-[#286344]" />
+                  Subscriptions ({subscriptions.length})
+                </h2>
+                <Button onClick={openAddSubscription} className="min-h-[38px] px-3 py-1 text-xs">
+                  <Plus className="h-3.5 w-3.5" /> Add Subscription
+                </Button>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
@@ -947,37 +1664,16 @@ export default function AdminPortalPage() {
                     {subscriptions.map((s) => (
                       <tr key={s.id} className="border-b border-[#286344]/6">
                         <td className="py-2.5 pr-4 font-semibold">{s.customerName}</td>
-                        <td className="py-2.5 pr-4">
-                          {s.productName} <span className="font-mono text-[10px]">({s.sku})</span>
-                        </td>
-                        <td className="py-2.5 pr-4">
-                          {s.frequency} · {s.quantity} pack(s)
-                        </td>
-                        <td className="py-2.5 pr-4">
-                          <StatusChip
-                            label={s.state}
-                            tone={s.state === 'ACTIVE' ? 'green' : s.state === 'PAUSED' ? 'amber' : 'red'}
-                          />
-                        </td>
+                        <td className="py-2.5 pr-4">{s.productName} ({s.sku})</td>
+                        <td className="py-2.5 pr-4">{s.frequency} · {s.quantity} pack(s)</td>
+                        <td className="py-2.5 pr-4"><StatusChip label={s.state} tone={s.state === 'ACTIVE' ? 'green' : 'amber'} /></td>
                         <td className="flex gap-1.5 py-2">
-                          {s.state === 'ACTIVE' && (
-                            <Button
-                              variant="outline"
-                              className="min-h-[32px] px-2.5 py-1 text-[11px]"
-                              onClick={() => handleSubAction(s.id, 'PAUSE')}
-                            >
-                              Pause
-                            </Button>
-                          )}
-                          {s.state === 'PAUSED' && (
-                            <Button
-                              variant="secondary"
-                              className="min-h-[32px] px-2.5 py-1 text-[11px]"
-                              onClick={() => handleSubAction(s.id, 'RESUME')}
-                            >
-                              Resume
-                            </Button>
-                          )}
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px]" onClick={() => openEditSubscription(s)}>
+                            <Pencil className="h-3 w-3" /> Edit
+                          </Button>
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/subscriptions?id=${s.id}`, `${s.customerName} - ${s.sku}`)}>
+                            <Trash2 className="h-3 w-3" /> Delete
+                          </Button>
                         </td>
                       </tr>
                     ))}
@@ -990,21 +1686,26 @@ export default function AdminPortalPage() {
           {/* Orders Tab */}
           {activeTab === 'orders' && (
             <section className="rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
-              <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
-                <ShoppingBag className="h-4 w-4 text-[#286344]" />
-                Daily Orders ({orders.length})
-              </h2>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <ShoppingBag className="h-4 w-4 text-[#286344]" />
+                  Daily Orders ({orders.length})
+                </h2>
+                <Button onClick={openAddOrder} className="min-h-[38px] px-3 py-1 text-xs">
+                  <Plus className="h-3.5 w-3.5" /> Add Order
+                </Button>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-[#286344]/12 text-[#20352B]/60">
                       <th className="py-2 pr-4">Order No</th>
-                      <th className="py-2 pr-4">Service Date</th>
+                      <th className="py-2 pr-4">Date</th>
                       <th className="py-2 pr-4">Customer</th>
                       <th className="py-2 pr-4">Items</th>
                       <th className="py-2 pr-4">Total</th>
                       <th className="py-2 pr-4">State</th>
-                      <th className="py-2">Update</th>
+                      <th className="py-2">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1017,23 +1718,14 @@ export default function AdminPortalPage() {
                         <td className="tabular-nums py-2.5 pr-4 font-bold text-[#286344]">
                           {formatInrPaise(o.totalPaise, locale)}
                         </td>
-                        <td className="py-2.5 pr-4">
-                          <StatusChip label={o.fulfillmentState} tone="green" />
-                        </td>
-                        <td className="py-2">
-                          <select
-                            value={o.fulfillmentState}
-                            onChange={(e) => handleOrderState(o.id, e.target.value)}
-                            className="rounded-lg border border-[#286344]/20 bg-white px-2 py-1 text-[11px]"
-                          >
-                            {['PLANNED', 'LOCKED', 'ALLOCATED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'PARTIAL', 'FAILED', 'CANCELLED'].map(
-                              (st) => (
-                                <option key={st} value={st}>
-                                  {st}
-                                </option>
-                              )
-                            )}
-                          </select>
+                        <td className="py-2.5 pr-4"><StatusChip label={o.fulfillmentState} tone="green" /></td>
+                        <td className="flex gap-1.5 py-2">
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px]" onClick={() => openEditOrder(o)}>
+                            <Pencil className="h-3 w-3" /> Edit
+                          </Button>
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/orders?id=${o.id}`, o.orderNo)}>
+                            <Trash2 className="h-3 w-3" /> Delete
+                          </Button>
                         </td>
                       </tr>
                     ))}
@@ -1046,10 +1738,15 @@ export default function AdminPortalPage() {
           {/* Purchases Tab */}
           {activeTab === 'purchases' && (
             <section className="rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
-              <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
-                <ShoppingBag className="h-4 w-4 text-[#286344]" />
-                Purchase Orders ({purchaseOrders.length})
-              </h2>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <ShoppingBag className="h-4 w-4 text-[#286344]" />
+                  Purchase Orders ({purchaseOrders.length})
+                </h2>
+                <Button onClick={openAddPo} className="min-h-[38px] px-3 py-1 text-xs">
+                  <Plus className="h-3.5 w-3.5" /> Add PO
+                </Button>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
@@ -1057,9 +1754,9 @@ export default function AdminPortalPage() {
                       <th className="py-2 pr-4">PO No</th>
                       <th className="py-2 pr-4">Supplier</th>
                       <th className="py-2 pr-4">Hub</th>
-                      <th className="py-2 pr-4">Items</th>
                       <th className="py-2 pr-4">Total</th>
-                      <th className="py-2">State</th>
+                      <th className="py-2 pr-4">State</th>
+                      <th className="py-2">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1068,12 +1765,17 @@ export default function AdminPortalPage() {
                         <td className="py-2.5 pr-4 font-mono font-semibold">{po.poNo}</td>
                         <td className="py-2.5 pr-4">{po.supplierName}</td>
                         <td className="py-2.5 pr-4">{po.hubName}</td>
-                        <td className="py-2.5 pr-4 font-mono">{po.itemsSummary}</td>
                         <td className="tabular-nums py-2.5 pr-4 font-bold text-[#286344]">
                           {formatInrPaise(po.totalPaise, locale)}
                         </td>
-                        <td className="py-2.5">
-                          <StatusChip label={po.state} tone="green" />
+                        <td className="py-2.5 pr-4"><StatusChip label={po.state} tone="green" /></td>
+                        <td className="flex gap-1.5 py-2">
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px]" onClick={() => openEditPo(po)}>
+                            <Pencil className="h-3 w-3" /> Edit
+                          </Button>
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/procurement?id=${po.id}`, po.poNo)}>
+                            <Trash2 className="h-3 w-3" /> Delete
+                          </Button>
                         </td>
                       </tr>
                     ))}
@@ -1086,21 +1788,25 @@ export default function AdminPortalPage() {
           {/* Quality Control Tab */}
           {activeTab === 'qc' && (
             <section className="rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
-              <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
-                <ClipboardCheck className="h-4 w-4 text-[#286344]" />
-                Quality Control & Batch Release ({qcBatches.length})
-              </h2>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <ClipboardCheck className="h-4 w-4 text-[#286344]" />
+                  Quality Control & Batches ({qcBatches.length})
+                </h2>
+                <Button onClick={openAddQcBatch} className="min-h-[38px] px-3 py-1 text-xs">
+                  <Plus className="h-3.5 w-3.5" /> Add Batch
+                </Button>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-[#286344]/12 text-[#20352B]/60">
                       <th className="py-2 pr-4">Lot No</th>
                       <th className="py-2 pr-4">SKU</th>
-                      <th className="py-2 pr-4">Supplier</th>
                       <th className="py-2 pr-4">Expires</th>
                       <th className="py-2 pr-4">Metrics</th>
                       <th className="py-2 pr-4">State</th>
-                      <th className="py-2">Decision</th>
+                      <th className="py-2">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1108,33 +1814,21 @@ export default function AdminPortalPage() {
                       <tr key={b.id} className="border-b border-[#286344]/6">
                         <td className="py-2.5 pr-4 font-mono font-semibold">{b.lotNo}</td>
                         <td className="py-2.5 pr-4 font-mono">{b.sku}</td>
-                        <td className="py-2.5 pr-4">{b.supplierName}</td>
                         <td className="py-2.5 pr-4">{b.expiresOn}</td>
                         <td className="py-2.5 pr-4">
                           {b.latestCheck
-                            ? `Fat ${b.latestCheck.fatPct ?? '—'}% · SNF ${b.latestCheck.snfPct ?? '—'}% · ${b.latestCheck.temperatureC ?? '—'}°C`
+                            ? `Fat ${b.latestCheck.fatPct ?? '—'}% · SNF ${b.latestCheck.snfPct ?? '—'}%`
                             : 'Pending sample'}
                         </td>
                         <td className="py-2.5 pr-4">
-                          <StatusChip
-                            label={b.qualityState}
-                            tone={b.qualityState === 'RELEASED' ? 'green' : 'amber'}
-                          />
+                          <StatusChip label={b.qualityState} tone={b.qualityState === 'RELEASED' ? 'green' : 'amber'} />
                         </td>
                         <td className="flex gap-1.5 py-2">
-                          <Button
-                            variant="secondary"
-                            className="min-h-[32px] px-2.5 py-1 text-[11px]"
-                            onClick={() => handleQcDecision(b.id, 'RELEASED')}
-                          >
-                            Release
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px]" onClick={() => openEditQcBatch(b)}>
+                            <Pencil className="h-3 w-3" /> Edit
                           </Button>
-                          <Button
-                            variant="outline"
-                            className="min-h-[32px] px-2.5 py-1 text-[11px]"
-                            onClick={() => handleQcDecision(b.id, 'QUARANTINED')}
-                          >
-                            Quarantine
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/qc?id=${b.id}`, b.lotNo)}>
+                            <Trash2 className="h-3 w-3" /> Delete
                           </Button>
                         </td>
                       </tr>
@@ -1148,10 +1842,15 @@ export default function AdminPortalPage() {
           {/* Inventory Tab */}
           {activeTab === 'inventory' && (
             <section className="rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
-              <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
-                <Warehouse className="h-4 w-4 text-[#286344]" />
-                Hub FEFO Stock Balances ({stockBalances.length})
-              </h2>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <Warehouse className="h-4 w-4 text-[#286344]" />
+                  Hub FEFO Stock Balances ({stockBalances.length})
+                </h2>
+                <Button onClick={openAddStock} className="min-h-[38px] px-3 py-1 text-xs">
+                  <Plus className="h-3.5 w-3.5" /> Add Stock
+                </Button>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
@@ -1159,11 +1858,10 @@ export default function AdminPortalPage() {
                       <th className="py-2 pr-4">Hub</th>
                       <th className="py-2 pr-4">Lot</th>
                       <th className="py-2 pr-4">SKU</th>
-                      <th className="py-2 pr-4">Expires</th>
                       <th className="py-2 pr-4">On Hand</th>
                       <th className="py-2 pr-4">Reserved</th>
                       <th className="py-2 pr-4">Available</th>
-                      <th className="py-2">Adjust</th>
+                      <th className="py-2">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1172,24 +1870,15 @@ export default function AdminPortalPage() {
                         <td className="py-2.5 pr-4 font-semibold">{s.hubName}</td>
                         <td className="py-2.5 pr-4 font-mono">{s.lotNo}</td>
                         <td className="py-2.5 pr-4 font-mono">{s.sku}</td>
-                        <td className="py-2.5 pr-4">{s.expiresOn}</td>
                         <td className="tabular-nums py-2.5 pr-4 font-bold">{s.onHand}</td>
                         <td className="tabular-nums py-2.5 pr-4">{s.reserved}</td>
                         <td className="tabular-nums py-2.5 pr-4 font-bold text-[#286344]">{s.available}</td>
                         <td className="flex gap-1.5 py-2">
-                          <Button
-                            variant="outline"
-                            className="min-h-[30px] px-2 py-0.5 text-[11px]"
-                            onClick={() => handleStockAdjust(s.id, 10)}
-                          >
-                            +10
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px]" onClick={() => openEditStock(s)}>
+                            <Pencil className="h-3 w-3" /> Edit
                           </Button>
-                          <Button
-                            variant="outline"
-                            className="min-h-[30px] px-2 py-0.5 text-[11px]"
-                            onClick={() => handleStockAdjust(s.id, -5)}
-                          >
-                            -5
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/inventory?id=${s.id}`, `${s.hubName} ${s.lotNo}`)}>
+                            <Trash2 className="h-3 w-3" /> Delete
                           </Button>
                         </td>
                       </tr>
@@ -1203,46 +1892,41 @@ export default function AdminPortalPage() {
           {/* Distributors & Service Areas */}
           {(activeTab === 'dashboard' || activeTab === 'distributors') && (
             <section className="space-y-4 rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
-              <h2 className="flex items-center gap-2 text-sm font-bold">
-                <Building2 className="h-4 w-4 text-[#286344]" />
-                Chennai Pilot Hubs & Service Areas ({serviceAreas.length})
-              </h2>
-
-              {activeTab === 'distributors' && user.permissions.includes('service_areas.write') && (
-                <form onSubmit={handleCreateArea} className="grid gap-3 sm:grid-cols-3">
-                  <input
-                    value={newAreaName}
-                    onChange={(e) => setNewAreaName(e.target.value)}
-                    placeholder="Area name (e.g. Adyar)"
-                    className="min-h-[42px] rounded-xl border border-[#286344]/20 px-3 text-xs"
-                    required
-                  />
-                  <input
-                    value={newAreaPin}
-                    onChange={(e) => setNewAreaPin(e.target.value)}
-                    placeholder="6-digit PIN (e.g. 600020)"
-                    maxLength={6}
-                    className="min-h-[42px] rounded-xl border border-[#286344]/20 px-3 text-xs"
-                    required
-                  />
-                  <Button type="submit" className="min-h-[42px] text-xs">
-                    <Plus className="h-3.5 w-3.5" />
-                    Add Service Area
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <Building2 className="h-4 w-4 text-[#286344]" />
+                  Chennai Pilot Hubs & Service Areas ({serviceAreas.length})
+                </h2>
+                {user.permissions.includes('service_areas.write') && (
+                  <Button onClick={openAddArea} className="min-h-[38px] px-3 py-1 text-xs">
+                    <Plus className="h-3.5 w-3.5" /> Add Service Area
                   </Button>
-                </form>
-              )}
+                )}
+              </div>
 
               <div className="grid gap-3 sm:grid-cols-3">
                 {serviceAreas.map((area) => (
-                  <div key={area.id} className="rounded-2xl border border-[#286344]/10 bg-[#F7FAF4] p-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-bold text-[#286344]">{area.name}</span>
-                      <StatusChip label={`PIN ${area.pin}`} tone="amber" />
+                  <div key={area.id} className="flex flex-col justify-between rounded-2xl border border-[#286344]/10 bg-[#F7FAF4] p-4">
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-bold text-[#286344]">{area.name}</span>
+                        <StatusChip label={`PIN ${area.pin}`} tone="amber" />
+                      </div>
+                      <div className="mt-1.5 text-xs font-medium text-[#20352B]">{area.hub.name}</div>
+                      <div className="mt-2 text-[11px] text-[#20352B]/70">
+                        Cutoff: <strong>{area.cutoffLocal} IST</strong> · Window: <strong>{area.deliveryWindow}</strong> · {area.status}
+                      </div>
                     </div>
-                    <div className="mt-1.5 text-xs font-medium text-[#20352B]">{area.hub.name}</div>
-                    <div className="mt-2 text-[11px] text-[#20352B]/70">
-                      Cutoff: <strong>{area.cutoffLocal} IST</strong> · Window: <strong>{area.deliveryWindow}</strong>
-                    </div>
+                    {user.permissions.includes('service_areas.write') && (
+                      <div className="mt-3 flex gap-1.5 border-t border-[#286344]/10 pt-2.5">
+                        <Button variant="outline" className="min-h-[32px] flex-1 px-2 py-1 text-[11px]" onClick={() => openEditArea(area)}>
+                          <Pencil className="h-3 w-3" /> Edit
+                        </Button>
+                        <Button variant="outline" className="min-h-[32px] flex-1 px-2 py-1 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/service-areas?id=${area.id}`, area.name)}>
+                          <Trash2 className="h-3 w-3" /> Delete
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1252,19 +1936,23 @@ export default function AdminPortalPage() {
           {/* Deliveries Tab */}
           {activeTab === 'deliveries' && (
             <section className="rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
-              <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
-                <Truck className="h-4 w-4 text-[#286344]" />
-                Route Runs & Rider Dispatch ({routeRuns.length})
-              </h2>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <Truck className="h-4 w-4 text-[#286344]" />
+                  Route Runs & Rider Dispatch ({routeRuns.length})
+                </h2>
+                <Button onClick={openAddRun} className="min-h-[38px] px-3 py-1 text-xs">
+                  <Plus className="h-3.5 w-3.5" /> Add Route Run
+                </Button>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
                     <tr className="border-b border-[#286344]/12 text-[#20352B]/60">
                       <th className="py-2 pr-4">Run No</th>
                       <th className="py-2 pr-4">Route</th>
-                      <th className="py-2 pr-4">Service Date</th>
+                      <th className="py-2 pr-4">Date</th>
                       <th className="py-2 pr-4">Rider</th>
-                      <th className="py-2 pr-4">Stops</th>
                       <th className="py-2 pr-4">State</th>
                       <th className="py-2">Actions</th>
                     </tr>
@@ -1276,24 +1964,13 @@ export default function AdminPortalPage() {
                         <td className="py-2.5 pr-4">{run.routeName}</td>
                         <td className="py-2.5 pr-4">{run.serviceDate}</td>
                         <td className="py-2.5 pr-4 font-mono">{run.agentCode}</td>
-                        <td className="py-2.5 pr-4">{run.stopCount}</td>
-                        <td className="py-2.5 pr-4">
-                          <StatusChip label={run.state} tone="green" />
-                        </td>
+                        <td className="py-2.5 pr-4"><StatusChip label={run.state} tone="green" /></td>
                         <td className="flex gap-1.5 py-2">
-                          <Button
-                            variant="secondary"
-                            className="min-h-[32px] px-2.5 py-1 text-[11px]"
-                            onClick={() => handleRouteState(run.id, 'COMPLETED')}
-                          >
-                            Complete
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px]" onClick={() => openEditRun(run)}>
+                            <Pencil className="h-3 w-3" /> Edit
                           </Button>
-                          <Button
-                            variant="outline"
-                            className="min-h-[32px] px-2.5 py-1 text-[11px]"
-                            onClick={() => handleRouteState(run.id, 'CLOSED')}
-                          >
-                            Close
+                          <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/deliveries?id=${run.id}`, run.runNo)}>
+                            <Trash2 className="h-3 w-3" /> Delete
                           </Button>
                         </td>
                       </tr>
@@ -1308,19 +1985,29 @@ export default function AdminPortalPage() {
           {activeTab === 'finance' && finance && (
             <section className="space-y-4">
               <div className="rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
-                <h2 className="mb-3 flex items-center gap-2 text-sm font-bold">
-                  <CreditCard className="h-4 w-4 text-[#286344]" />
-                  Invoices ({finance.invoices.length}) & Double-Entry Journals ({finance.journals.length})
-                </h2>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 text-sm font-bold">
+                    <CreditCard className="h-4 w-4 text-[#286344]" />
+                    Invoices ({finance.invoices.length})
+                  </h2>
+                  <div className="flex gap-2">
+                    <Button onClick={openAddInvoice} className="min-h-[36px] px-3 py-1 text-xs">
+                      <Plus className="h-3.5 w-3.5" /> Add Invoice
+                    </Button>
+                    <Button variant="secondary" onClick={openAddJournal} className="min-h-[36px] px-3 py-1 text-xs">
+                      <Plus className="h-3.5 w-3.5" /> Post Journal
+                    </Button>
+                  </div>
+                </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-[#286344]/12 text-[#20352B]/60">
                         <th className="py-2 pr-4">Invoice No</th>
                         <th className="py-2 pr-4">Customer</th>
-                        <th className="py-2 pr-4">Period</th>
                         <th className="py-2 pr-4">Total</th>
-                        <th className="py-2">State</th>
+                        <th className="py-2 pr-4">State</th>
+                        <th className="py-2">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1328,12 +2015,17 @@ export default function AdminPortalPage() {
                         <tr key={inv.id} className="border-b border-[#286344]/6">
                           <td className="py-2.5 pr-4 font-mono font-semibold">{inv.invoiceNo}</td>
                           <td className="py-2.5 pr-4">{inv.customerName}</td>
-                          <td className="py-2.5 pr-4">{inv.period}</td>
                           <td className="tabular-nums py-2.5 pr-4 font-bold text-[#286344]">
                             {formatInrPaise(inv.totalPaise, locale)}
                           </td>
-                          <td className="py-2.5">
-                            <StatusChip label={inv.state} tone="green" />
+                          <td className="py-2.5 pr-4"><StatusChip label={inv.state} tone={inv.state === 'VOID' ? 'red' : 'green'} /></td>
+                          <td className="flex gap-1.5 py-2">
+                            <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px]" onClick={() => openEditInvoice(inv)}>
+                              <Pencil className="h-3 w-3" /> Edit
+                            </Button>
+                            <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/finance?id=${inv.id}&kind=invoice`, inv.invoiceNo)}>
+                              <Trash2 className="h-3 w-3" /> Void
+                            </Button>
                           </td>
                         </tr>
                       ))}
@@ -1344,15 +2036,22 @@ export default function AdminPortalPage() {
 
               <div className="rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
                 <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-[#286344]">
-                  Posted Balanced Journals
+                  Double-Entry Journals ({finance.journals.length})
                 </h3>
                 <ul className="space-y-2 text-xs">
                   {finance.journals.map((j) => (
-                    <li key={j.id} className="flex items-center justify-between rounded-2xl bg-[#F7FAF4] p-3">
+                    <li key={j.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#F7FAF4] p-3">
                       <span>
                         <strong className="font-mono">{j.journalNo}</strong> — {j.description}
                       </span>
-                      <StatusChip label={j.status} tone="green" />
+                      <div className="flex items-center gap-2">
+                        <StatusChip label={j.status} tone={j.status === 'REVERSED' ? 'amber' : 'green'} />
+                        {j.status !== 'REVERSED' && (
+                          <Button variant="outline" className="min-h-[30px] px-2.5 py-0.5 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/finance?id=${j.id}&kind=journal`, j.journalNo)}>
+                            Reverse
+                          </Button>
+                        )}
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -1363,44 +2062,34 @@ export default function AdminPortalPage() {
           {/* Marketing Tab */}
           {activeTab === 'marketing' && (
             <section className="space-y-4 rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
-              <h2 className="flex items-center gap-2 text-sm font-bold">
-                <Megaphone className="h-4 w-4 text-[#286344]" />
-                Coupons & Campaigns ({coupons.length})
-              </h2>
-              <form onSubmit={handleCreateCoupon} className="grid gap-3 sm:grid-cols-3">
-                <input
-                  value={couponCode}
-                  onChange={(e) => setCouponCode(e.target.value)}
-                  placeholder="Code (e.g. CHENNAI15)"
-                  className="min-h-[42px] rounded-xl border border-[#286344]/20 px-3 text-xs"
-                  required
-                />
-                <input
-                  type="number"
-                  value={couponValue}
-                  onChange={(e) => setCouponValue(e.target.value)}
-                  placeholder="Discount %"
-                  className="min-h-[42px] rounded-xl border border-[#286344]/20 px-3 text-xs"
-                  required
-                />
-                <Button type="submit" className="min-h-[42px] text-xs">
-                  <Plus className="h-3.5 w-3.5" />
-                  Create Coupon
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <Megaphone className="h-4 w-4 text-[#286344]" />
+                  Coupons & Campaigns ({coupons.length})
+                </h2>
+                <Button onClick={openAddCoupon} className="min-h-[38px] px-3 py-1 text-xs">
+                  <Plus className="h-3.5 w-3.5" /> Add Coupon
                 </Button>
-              </form>
-
+              </div>
               <div className="grid gap-3 sm:grid-cols-3">
                 {coupons.map((c) => (
-                  <div key={c.id} className="rounded-2xl border border-[#286344]/12 bg-[#F7FAF4] p-4">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-sm font-bold text-[#286344]">{c.code}</span>
-                      <StatusChip label={c.active ? 'ACTIVE' : 'INACTIVE'} tone="green" />
+                  <div key={c.id} className="flex flex-col justify-between rounded-2xl border border-[#286344]/12 bg-[#F7FAF4] p-4">
+                    <div>
+                      <div className="flex items-center justify-between">
+                        <span className="font-mono text-sm font-bold text-[#286344]">{c.code}</span>
+                        <StatusChip label={c.active ? 'ACTIVE' : 'INACTIVE'} tone={c.active ? 'green' : 'amber'} />
+                      </div>
+                      <div className="mt-1 text-xs font-semibold">
+                        {c.type === 'PERCENT' ? `${c.value}% OFF` : formatInrPaise(String(c.value), locale)}
+                      </div>
                     </div>
-                    <div className="mt-1 text-xs font-semibold">
-                      {c.type === 'PERCENT' ? `${c.value}% OFF` : formatInrPaise(String(c.value), locale)}
-                    </div>
-                    <div className="mt-1 text-[11px] text-[#20352B]/65">
-                      {c.validFrom} → {c.validUntil}
+                    <div className="mt-3 flex gap-1.5 border-t border-[#286344]/10 pt-2.5">
+                      <Button variant="outline" className="min-h-[32px] flex-1 px-2 py-1 text-[11px]" onClick={() => openEditCoupon(c)}>
+                        <Pencil className="h-3 w-3" /> Edit
+                      </Button>
+                      <Button variant="outline" className="min-h-[32px] flex-1 px-2 py-1 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/marketing?id=${c.id}`, c.code)}>
+                        <Trash2 className="h-3 w-3" /> Delete
+                      </Button>
                     </div>
                   </div>
                 ))}
@@ -1411,33 +2100,32 @@ export default function AdminPortalPage() {
           {/* Support Tab */}
           {activeTab === 'support' && (
             <section className="rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
-              <h2 className="mb-4 flex items-center gap-2 text-sm font-bold">
-                <HeadphonesIcon className="h-4 w-4 text-[#286344]" />
-                Customer Support Tickets ({tickets.length})
-              </h2>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <HeadphonesIcon className="h-4 w-4 text-[#286344]" />
+                  Customer Support Tickets ({tickets.length})
+                </h2>
+                <Button onClick={openAddTicket} className="min-h-[38px] px-3 py-1 text-xs">
+                  <Plus className="h-3.5 w-3.5" /> Add Ticket
+                </Button>
+              </div>
               <div className="space-y-3">
                 {tickets.map((t) => (
-                  <div
-                    key={t.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#286344]/10 bg-[#F7FAF4] p-4 text-xs"
-                  >
+                  <div key={t.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#286344]/10 bg-[#F7FAF4] p-4 text-xs">
                     <div>
                       <div className="font-bold text-[#20352B]">{t.subject}</div>
                       <div className="mt-1 text-[#20352B]/70">
                         {t.customerName} · {t.category} · Priority {t.priority}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <StatusChip label={t.status} tone={t.status === 'RESOLVED' ? 'green' : 'amber'} />
-                      {t.status !== 'RESOLVED' && (
-                        <Button
-                          variant="secondary"
-                          className="min-h-[34px] px-3 py-1 text-[11px]"
-                          onClick={() => handleTicketStatus(t.id, 'RESOLVED')}
-                        >
-                          Resolve
-                        </Button>
-                      )}
+                      <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px]" onClick={() => openEditTicket(t)}>
+                        <Pencil className="h-3 w-3" /> Edit
+                      </Button>
+                      <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/support?id=${t.id}`, t.subject)}>
+                        <Trash2 className="h-3 w-3" /> Delete
+                      </Button>
                     </div>
                   </div>
                 ))}
@@ -1491,9 +2179,8 @@ export default function AdminPortalPage() {
                     />
                   </div>
                   {user.permissions.includes('users.write') && (
-                    <Button onClick={() => setShowCreateUser(true)} className="min-h-[38px] px-3 py-1 text-xs">
-                      <Plus className="h-3.5 w-3.5" />
-                      Add Staff
+                    <Button onClick={openAddUser} className="min-h-[38px] px-3 py-1 text-xs">
+                      <Plus className="h-3.5 w-3.5" /> Add Staff
                     </Button>
                   )}
                 </div>
@@ -1506,7 +2193,8 @@ export default function AdminPortalPage() {
                       <th className="py-2 pr-4">Phone</th>
                       <th className="py-2 pr-4">Email</th>
                       <th className="py-2 pr-4">Roles / Hub Scope</th>
-                      <th className="py-2">Status</th>
+                      <th className="py-2 pr-4">Status</th>
+                      <th className="py-2">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1525,8 +2213,20 @@ export default function AdminPortalPage() {
                             ))}
                           </div>
                         </td>
-                        <td className="py-2.5">
-                          <StatusChip label={u.status} tone="green" />
+                        <td className="py-2.5 pr-4"><StatusChip label={u.status} tone={u.status === 'ACTIVE' ? 'green' : 'amber'} /></td>
+                        <td className="flex gap-1.5 py-2">
+                          {user.permissions.includes('users.write') && (
+                            <>
+                              <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px]" onClick={() => openEditUser(u)}>
+                                <Pencil className="h-3 w-3" /> Edit
+                              </Button>
+                              {u.id !== user.id && (
+                                <Button variant="outline" className="min-h-[32px] px-2.5 py-1 text-[11px] text-red-700" onClick={() => handleDelete(`/api/v1/admin/users?id=${u.id}`, u.email ?? u.phoneE164)}>
+                                  <Trash2 className="h-3 w-3" /> Delete
+                                </Button>
+                              )}
+                            </>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -1536,14 +2236,11 @@ export default function AdminPortalPage() {
             </section>
           )}
 
-          {/* Settings Tab (Editable Org Policy + RBAC Matrix + Audit Logs) */}
+          {/* Settings Tab */}
           {activeTab === 'settings' && (
             <section className="space-y-6">
               {settings && (
-                <form
-                  onSubmit={handleSaveSettings}
-                  className="space-y-4 rounded-3xl border border-[#286344]/12 bg-white p-6 shadow-2xs"
-                >
+                <form onSubmit={handleSaveSettings} className="space-y-4 rounded-3xl border border-[#286344]/12 bg-white p-6 shadow-2xs">
                   <div className="flex items-center justify-between">
                     <h2 className="flex items-center gap-2 text-base font-bold text-[#286344]">
                       <Settings className="h-4 w-4" />
@@ -1555,50 +2252,24 @@ export default function AdminPortalPage() {
                   <div className="grid gap-4 sm:grid-cols-2">
                     <label className="block space-y-1 text-xs font-semibold">
                       <span>Organization Name</span>
-                      <input
-                        value={orgName}
-                        onChange={(e) => setOrgName(e.target.value)}
-                        className="min-h-[42px] w-full rounded-xl border border-[#286344]/20 px-3 text-sm"
-                        required
-                      />
+                      <input value={orgName} onChange={(e) => setOrgName(e.target.value)} className="min-h-[42px] w-full rounded-xl border border-[#286344]/20 px-3 text-sm" required />
                     </label>
                     <label className="block space-y-1 text-xs font-semibold">
                       <span>Default Cutoff (IST HH:MM)</span>
-                      <input
-                        value={cutoffLocal}
-                        onChange={(e) => setCutoffLocal(e.target.value)}
-                        pattern="\d{2}:\d{2}"
-                        className="min-h-[42px] w-full rounded-xl border border-[#286344]/20 px-3 text-sm"
-                        required
-                      />
+                      <input value={cutoffLocal} onChange={(e) => setCutoffLocal(e.target.value)} pattern="\d{2}:\d{2}" className="min-h-[42px] w-full rounded-xl border border-[#286344]/20 px-3 text-sm" required />
                     </label>
                     <label className="block space-y-1 text-xs font-semibold">
                       <span>Default Delivery Window</span>
-                      <input
-                        value={deliveryWindow}
-                        onChange={(e) => setDeliveryWindow(e.target.value)}
-                        className="min-h-[42px] w-full rounded-xl border border-[#286344]/20 px-3 text-sm"
-                        required
-                      />
+                      <input value={deliveryWindow} onChange={(e) => setDeliveryWindow(e.target.value)} className="min-h-[42px] w-full rounded-xl border border-[#286344]/20 px-3 text-sm" required />
                     </label>
                     <label className="block space-y-1 text-xs font-semibold">
                       <span>Audit Reason</span>
-                      <input
-                        value={settingsReason}
-                        onChange={(e) => setSettingsReason(e.target.value)}
-                        className="min-h-[42px] w-full rounded-xl border border-[#286344]/20 px-3 text-sm"
-                        required
-                      />
+                      <input value={settingsReason} onChange={(e) => setSettingsReason(e.target.value)} className="min-h-[42px] w-full rounded-xl border border-[#286344]/20 px-3 text-sm" required />
                     </label>
                   </div>
 
                   <label className="flex items-center gap-2 text-xs font-semibold">
-                    <input
-                      type="checkbox"
-                      checked={creditApprovedOnly}
-                      onChange={(e) => setCreditApprovedOnly(e.target.checked)}
-                      className="h-4 w-4 accent-[#286344]"
-                    />
+                    <input type="checkbox" checked={creditApprovedOnly} onChange={(e) => setCreditApprovedOnly(e.target.checked)} className="h-4 w-4 accent-[#286344]" />
                     Restrict monthly credit billing to approved accounts only
                   </label>
 
@@ -1630,7 +2301,7 @@ export default function AdminPortalPage() {
             </section>
           )}
 
-          {/* Audit Logs on Dashboard & Settings */}
+          {/* Audit Logs */}
           {(activeTab === 'dashboard' || activeTab === 'settings') && (
             <section className="rounded-3xl border border-[#286344]/12 bg-white p-5 shadow-2xs">
               <h2 className="mb-3 flex items-center gap-2 text-sm font-bold">
@@ -1642,10 +2313,7 @@ export default function AdminPortalPage() {
               ) : (
                 <ul className="space-y-2 text-xs">
                   {auditLogs.slice(0, 10).map((log) => (
-                    <li
-                      key={log.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#F7FAF4] px-4 py-2.5"
-                    >
+                    <li key={log.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#F7FAF4] px-4 py-2.5">
                       <span>
                         <strong className="text-[#286344]">{log.action}</strong> on{' '}
                         <code>
@@ -1663,71 +2331,22 @@ export default function AdminPortalPage() {
         </main>
       </div>
 
-      {/* Create Staff User Modal */}
-      {showCreateUser && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs" role="dialog" aria-modal="true">
-          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-base font-bold text-[#286344]">Create Staff User</h2>
-              <button
-                type="button"
-                onClick={() => setShowCreateUser(false)}
-                className="min-h-[36px] min-w-[36px] rounded-xl text-sm text-[#20352B]/60 hover:bg-[#F7FAF4]"
-              >
-                ✕
-              </button>
-            </div>
-            <form onSubmit={handleCreateUser} className="space-y-3">
-              <input
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="Full Name"
-                className="min-h-[42px] w-full rounded-xl border border-[#286344]/20 px-3 text-sm"
-                required
-              />
-              <input
-                value={newPhone}
-                onChange={(e) => setNewPhone(e.target.value)}
-                placeholder="Phone (+91...)"
-                className="min-h-[42px] w-full rounded-xl border border-[#286344]/20 px-3 text-sm"
-                required
-              />
-              <input
-                type="email"
-                value={newEmail}
-                onChange={(e) => setNewEmail(e.target.value)}
-                placeholder="Email (optional)"
-                className="min-h-[42px] w-full rounded-xl border border-[#286344]/20 px-3 text-sm"
-              />
-              <select
-                value={newRoleCode}
-                onChange={(e) => setNewRoleCode(e.target.value as ActorRoleCode)}
-                className="min-h-[42px] w-full rounded-xl border border-[#286344]/20 bg-white px-3 text-sm"
-              >
-                {roles
-                  .filter((r) => r.code !== 'CUSTOMER')
-                  .map((r) => (
-                    <option key={r.code} value={r.code}>
-                      {r.name} ({r.code})
-                    </option>
-                  ))}
-              </select>
-              <input
-                type="password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Initial Password"
-                className="min-h-[42px] w-full rounded-xl border border-[#286344]/20 px-3 text-sm"
-                minLength={8}
-                required
-              />
-              {formError && <p className="text-xs font-semibold text-red-700">{formError}</p>}
-              <Button type="submit" className="w-full">
-                Create & Audit
-              </Button>
-            </form>
-          </div>
-        </div>
+      {/* Unified Add / Edit Modal */}
+      {modal && (
+        <AdminCrudModal
+          open={true}
+          title={modal.title}
+          submitLabel={modal.submitLabel}
+          fields={modal.fields}
+          initialValues={modal.initialValues}
+          error={modalError}
+          busy={modalBusy}
+          onClose={() => {
+            setModal(null);
+            setModalError(null);
+          }}
+          onSubmit={modal.onSubmit}
+        />
       )}
     </div>
   );
