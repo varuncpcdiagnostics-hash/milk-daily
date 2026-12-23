@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "Nila Delivery Partner Pilot",
+    "slug": "nila-dairy-delivery-pilot",
+    "scheme": "niladelivery",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "android": {
+      "package": "com.niladairy.delivery.pilot"
+    },
+    "plugins": ["expo-router", "expo-secure-store", "expo-sqlite"]
+  }
+}

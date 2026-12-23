@@ -1,0 +1,529 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_DATABASE_URL")
+}
+
+enum Locale {
+  en
+  ta
+  ml
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DISABLED
+}
+
+enum OtpPurpose {
+  CUSTOMER_LOGIN
+  STAFF_MFA
+  PHONE_CHANGE
+}
+
+enum BillingMode {
+  PREPAID
+  MONTHLY_CREDIT
+}
+
+enum RecordStatus {
+  ACTIVE
+  INACTIVE
+}
+
+model Organization {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  slug      String   @unique
+  timezone  String   @default("Asia/Kolkata")
+  currency  String   @default("INR")
+  status    RecordStatus @default(ACTIVE)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  users         User[]
+  roles         Role[]
+  customers     Customer[]
+  distributors  Distributor[]
+  warehouses    Warehouse[]
+  serviceAreas  ServiceArea[]
+  categories    Category[]
+  products      Product[]
+  taxCategories TaxCategory[]
+  auditLogs     AuditLog[]
+  settings      Setting[]
+
+  @@map("organizations")
+}
+
+model User {
+  id           String     @id @default(uuid()) @db.Uuid
+  orgId        String     @map("org_id") @db.Uuid
+  phoneE164    String     @unique @map("phone_e164")
+  email        String?    @unique
+  name         String?
+  passwordHash String?    @map("password_hash")
+  status       UserStatus @default(ACTIVE)
+  locale       Locale     @default(en)
+  lastLoginAt  DateTime?  @map("last_login_at") @db.Timestamptz
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  userRoles    UserRole[]
+  sessions     Session[]
+  customer     Customer?
+  preference   Preference?
+  auditLogs    AuditLog[]
+
+  @@index([orgId])
+  @@map("users")
+}
+
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  orgId       String   @map("org_id") @db.Uuid
+  name        String
+  code        String
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  organization    Organization     @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  rolePermissions RolePermission[]
+  userRoles       UserRole[]
+
+  @@unique([orgId, code])
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  rolePermissions RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           String   @id @default(uuid()) @db.Uuid
+  roleId       String   @map("role_id") @db.Uuid
+  permissionId String   @map("permission_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  roleId    String   @map("role_id") @db.Uuid
+  hubId     String?  @map("hub_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  hub  Warehouse? @relation(fields: [hubId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
+  @@index([hubId])
+  @@map("user_roles")
+}
+
+model Session {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  refreshHash String    @unique @map("refresh_hash")
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz
+  deviceId    String?   @map("device_id")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model OtpChallenge {
+  id           String     @id @default(uuid()) @db.Uuid
+  phoneE164    String     @map("phone_e164")
+  purpose      OtpPurpose
+  codeHash     String     @map("code_hash")
+  expiresAt    DateTime   @map("expires_at") @db.Timestamptz
+  attemptCount Int        @default(0) @map("attempt_count")
+  consumedAt   DateTime?  @map("consumed_at") @db.Timestamptz
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([phoneE164, purpose])
+  @@index([expiresAt])
+  @@map("otp_challenges")
+}
+
+model Distributor {
+  id               String       @id @default(uuid()) @db.Uuid
+  orgId            String       @map("org_id") @db.Uuid
+  name             String
+  code             String
+  contact          String?
+  commissionPlanId String?      @map("commission_plan_id") @db.Uuid
+  state            RecordStatus @default(ACTIVE)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  warehouses   Warehouse[]
+
+  @@unique([orgId, code])
+  @@map("distributors")
+}
+
+model Warehouse {
+  id            String       @id @default(uuid()) @db.Uuid
+  orgId         String       @map("org_id") @db.Uuid
+  distributorId String?      @map("distributor_id") @db.Uuid
+  name          String
+  code          String
+  address       String
+  state         RecordStatus @default(ACTIVE)
+  type          String       @default("HUB")
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+
+  organization Organization  @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  distributor  Distributor?  @relation(fields: [distributorId], references: [id], onDelete: Restrict)
+  serviceAreas ServiceArea[]
+  userRoles    UserRole[]
+
+  @@unique([orgId, code])
+  @@map("warehouses")
+}
+
+model ServiceArea {
+  id             String       @id @default(uuid()) @db.Uuid
+  orgId          String       @map("org_id") @db.Uuid
+  hubId          String       @map("hub_id") @db.Uuid
+  name           String
+  pin            String
+  polygonJson    Json?        @map("polygon_json")
+  cutoffLocal    String       @default("21:00") @map("cutoff_local")
+  deliveryWindow String       @default("05:30-07:30") @map("delivery_window")
+  status         RecordStatus @default(ACTIVE)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  hub          Warehouse    @relation(fields: [hubId], references: [id], onDelete: Restrict)
+  addresses    Address[]
+
+  @@index([orgId, pin])
+  @@index([hubId])
+  @@map("service_areas")
+}
+
+model Customer {
+  id               String       @id @default(uuid()) @db.Uuid
+  orgId            String       @map("org_id") @db.Uuid
+  userId           String       @unique @map("user_id") @db.Uuid
+  customerNo       String       @map("customer_no")
+  name             String
+  creditLimitPaise BigInt       @default(0) @map("credit_limit_paise") @db.BigInt
+  billingMode      BillingMode  @default(PREPAID) @map("billing_mode")
+  status           RecordStatus @default(ACTIVE)
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  addresses    Address[]
+
+  @@unique([orgId, customerNo])
+  @@map("customers")
+}
+
+model Address {
+  id            String   @id @default(uuid()) @db.Uuid
+  orgId         String   @map("org_id") @db.Uuid
+  customerId    String   @map("customer_id") @db.Uuid
+  line1         String
+  line2         String?
+  city          String
+  state         String
+  pin           String
+  lat           Float?
+  lng           Float?
+  landmark      String?
+  notes         String?
+  serviceAreaId String?  @map("service_area_id") @db.Uuid
+  isDefault     Boolean  @default(false) @map("is_default")
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  customer    Customer     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  serviceArea ServiceArea? @relation(fields: [serviceAreaId], references: [id], onDelete: Restrict)
+
+  @@index([customerId])
+  @@index([pin])
+  @@map("addresses")
+}
+
+model Preference {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @unique @map("user_id") @db.Uuid
+  locale         Locale   @default(en)
+  marketingOptIn Boolean  @default(false) @map("marketing_opt_in")
+  pushOptIn      Boolean  @default(true) @map("push_opt_in")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("preferences")
+}
+
+model Setting {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String   @map("org_id") @db.Uuid
+  scopeType String   @map("scope_type")
+  scopeId   String   @map("scope_id")
+  key       String
+  valueJson Json     @map("value_json")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Restrict)
+
+  @@unique([scopeType, scopeId, key])
+  @@map("settings")
+}
+
+model AuditLog {
+  id             String   @id @default(uuid()) @db.Uuid
+  orgId          String   @map("org_id") @db.Uuid
+  actorId        String?  @map("actor_id") @db.Uuid
+  action         String
+  entityType     String   @map("entity_type")
+  entityId       String   @map("entity_id")
+  beforeRedacted Json?    @map("before_redacted")
+  afterRedacted  Json?    @map("after_redacted")
+  requestId      String   @map("request_id")
+  reason         String?
+  at             DateTime @default(now()) @db.Timestamptz
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  actor        User?        @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, entityType, entityId, at])
+  @@map("audit_logs")
+}
+
+model Category {
+  id        String   @id @default(uuid()) @db.Uuid
+  orgId     String   @map("org_id") @db.Uuid
+  parentId  String?  @map("parent_id") @db.Uuid
+  slug      String
+  sortOrder Int      @default(0) @map("sort_order")
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  organization Organization          @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  parent       Category?             @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children     Category[]            @relation("CategoryTree")
+  translations CategoryTranslation[]
+  products     Product[]
+
+  @@unique([orgId, slug])
+  @@map("categories")
+}
+
+model CategoryTranslation {
+  id          String   @id @default(uuid()) @db.Uuid
+  categoryId  String   @map("category_id") @db.Uuid
+  locale      Locale
+  name        String
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([categoryId, locale])
+  @@map("category_translations")
+}
+
+model Product {
+  id          String   @id @default(uuid()) @db.Uuid
+  orgId       String   @map("org_id") @db.Uuid
+  categoryId  String   @map("category_id") @db.Uuid
+  slug        String
+  dietaryTags String[] @default([]) @map("dietary_tags")
+  active      Boolean  @default(true)
+  brand       String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  organization Organization         @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  category     Category             @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  translations ProductTranslation[]
+  variants     ProductVariant[]
+  images       ProductImage[]
+
+  @@unique([orgId, slug])
+  @@map("products")
+}
+
+model ProductTranslation {
+  id          String   @id @default(uuid()) @db.Uuid
+  productId   String   @map("product_id") @db.Uuid
+  locale      Locale
+  name        String
+  description String?
+  ingredients String?
+  allergens   String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, locale])
+  @@map("product_translations")
+}
+
+model ProductVariant {
+  id           String   @id @default(uuid()) @db.Uuid
+  orgId        String   @map("org_id") @db.Uuid
+  productId    String   @map("product_id") @db.Uuid
+  sku          String
+  packSize     Int      @map("pack_size")
+  unit         String
+  baseVolumeMl Int?     @map("base_volume_ml")
+  baseWeightG  Int?     @map("base_weight_g")
+  returnable   Boolean  @default(false)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  product Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  images  ProductImage[]
+  prices  Price[]
+
+  @@unique([orgId, sku])
+  @@map("product_variants")
+}
+
+model ProductImage {
+  id        String   @id @default(uuid()) @db.Uuid
+  productId String   @map("product_id") @db.Uuid
+  variantId String?  @map("variant_id") @db.Uuid
+  assetKey  String   @map("asset_key")
+  altKey    String?  @map("alt_key")
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  product Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@map("product_images")
+}
+
+model TaxCategory {
+  id            String   @id @default(uuid()) @db.Uuid
+  orgId         String   @map("org_id") @db.Uuid
+  code          String
+  label         String
+  rateBps       Int      @map("rate_bps")
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Restrict)
+  prices       Price[]
+
+  @@unique([orgId, code])
+  @@map("tax_categories")
+}
+
+model Price {
+  id            String    @id @default(uuid()) @db.Uuid
+  orgId         String    @map("org_id") @db.Uuid
+  variantId     String    @map("variant_id") @db.Uuid
+  serviceAreaId String?   @map("service_area_id") @db.Uuid
+  amountPaise   BigInt    @map("amount_paise") @db.BigInt
+  taxCategoryId String    @map("tax_category_id") @db.Uuid
+  validFrom     DateTime  @map("valid_from") @db.Date
+  validUntil    DateTime? @map("valid_until") @db.Date
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  variant     ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  taxCategory TaxCategory    @relation(fields: [taxCategoryId], references: [id], onDelete: Restrict)
+
+  @@index([variantId, serviceAreaId, validFrom])
+  @@map("prices")
+}
+
+model IdempotencyKey {
+  id           String   @id @default(uuid()) @db.Uuid
+  actorScope   String   @map("actor_scope")
+  key          String
+  requestHash  String   @map("request_hash")
+  responseJson Json     @map("response_json")
+  statusCode   Int      @map("status_code")
+  expiresAt    DateTime @map("expires_at") @db.Timestamptz
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  @@unique([actorScope, key])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+model OutboxEvent {
+  id            String    @id @default(uuid()) @db.Uuid
+  aggregateType String    @map("aggregate_type")
+  aggregateId   String    @map("aggregate_id")
+  kind          String
+  payload       Json
+  status        String    @default("PENDING")
+  attempts      Int       @default(0)
+  nextRunAt     DateTime  @default(now()) @map("next_run_at") @db.Timestamptz
+  dedupeKey     String    @unique @map("dedupe_key")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([status, nextRunAt])
+  @@map("outbox_events")
+}
+
+model JobRun {
+  id            String    @id @default(uuid()) @db.Uuid
+  jobName       String    @map("job_name")
+  scopeKey      String    @map("scope_key")
+  status        String
+  startedAt     DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt    DateTime? @map("finished_at") @db.Timestamptz
+  attempts      Int       @default(1)
+  errorRedacted String?   @map("error_redacted")
+
+  @@unique([jobName, scopeKey])
+  @@map("job_runs")
+}

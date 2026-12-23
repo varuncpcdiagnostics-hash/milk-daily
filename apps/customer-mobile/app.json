@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "Nila Dairy Pilot",
+    "slug": "nila-dairy-customer-pilot",
+    "scheme": "niladairy",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "android": {
+      "package": "com.niladairy.customer.pilot"
+    },
+    "plugins": ["expo-router", "expo-secure-store"]
+  }
+}

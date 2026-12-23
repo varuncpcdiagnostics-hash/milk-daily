@@ -1,0 +1,153 @@
+openapi: 3.1.0
+info:
+  title: Milk Distribution Platform API
+  version: 0.1.0-phase1
+  description: Phase 1 Foundation REST API for Chennai Milk Distribution Pilot
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      summary: Health & database connectivity check
+      responses:
+        '200':
+          description: Service healthy
+  /auth/otp/request:
+    post:
+      summary: Request customer OTP challenge
+      responses:
+        '200':
+          description: Challenge created
+        '429':
+          description: Rate limited
+  /auth/otp/verify:
+    post:
+      summary: Verify OTP and issue customer session
+      responses:
+        '200':
+          description: Authenticated session
+        '401':
+          description: Invalid OTP
+  /auth/staff/login:
+    post:
+      summary: Staff & rider credential login
+      responses:
+        '200':
+          description: Authenticated staff session
+        '401':
+          description: Invalid credentials
+  /auth/refresh:
+    post:
+      summary: Rotate refresh token and issue new access token
+      responses:
+        '200':
+          description: Rotated session
+  /auth/logout:
+    post:
+      summary: Revoke current session and clear cookies
+      responses:
+        '200':
+          description: Logged out
+  /me:
+    get:
+      summary: Get authenticated user profile, roles, and permissions
+      responses:
+        '200':
+          description: Current user
+    patch:
+      summary: Update authenticated user name, locale, and preferences
+      responses:
+        '200':
+          description: Updated user
+  /serviceability:
+    get:
+      summary: Check serviceability by 6-digit PIN
+      parameters:
+        - name: pin
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Serviceability result
+  /categories:
+    get:
+      summary: List active localized categories
+      parameters:
+        - name: locale
+          in: query
+          schema:
+            type: string
+            enum: [en, ta, ml]
+      responses:
+        '200':
+          description: Categories
+  /products:
+    get:
+      summary: List active localized products and variants
+      parameters:
+        - name: locale
+          in: query
+          schema:
+            type: string
+            enum: [en, ta, ml]
+        - name: category
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Products
+  /admin/users:
+    get:
+      summary: List organization users and role assignments (users.read)
+      responses:
+        '200':
+          description: Users
+    post:
+      summary: Create staff user with role assignment (users.write + roles.assign)
+      responses:
+        '201':
+          description: User created
+  /admin/users/{id}/roles:
+    post:
+      summary: Assign role/hub scope to user (roles.assign)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Updated user roles
+  /admin/roles:
+    get:
+      summary: List organization roles and granted permissions (users.read)
+      responses:
+        '200':
+          description: Roles
+  /admin/permissions:
+    get:
+      summary: List permission catalog (users.read)
+      responses:
+        '200':
+          description: Permissions
+  /admin/service-areas:
+    get:
+      summary: List service areas (service_areas.read)
+      responses:
+        '200':
+          description: Service areas
+    post:
+      summary: Create service area (service_areas.write)
+      responses:
+        '201':
+          description: Created service area
+  /admin/audit-logs:
+    get:
+      summary: List append-only audit logs (audit.read)
+      responses:
+        '200':
+          description: Audit logs

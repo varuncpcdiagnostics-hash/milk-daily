@@ -1,0 +1,19 @@
+{
+  "name": "@milk/jobs",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "job:health": "tsx src/runner.ts health"
+  },
+  "dependencies": {
+    "@milk/config": "workspace:*",
+    "@milk/db": "workspace:*",
+    "@milk/domain": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

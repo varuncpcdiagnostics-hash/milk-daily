@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+:root {
+  --color-primary: #286344;
+  --color-secondary: #8dbf67;
+  --color-bg: #f7faf4;
+  --color-accent: #f5c66b;
+  --color-body: #20352b;
+}
+
+body {
+  background-color: var(--color-bg);
+  color: var(--color-body);
+  font-family: "Noto Sans", "Noto Sans Tamil", "Noto Sans Malayalam", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
