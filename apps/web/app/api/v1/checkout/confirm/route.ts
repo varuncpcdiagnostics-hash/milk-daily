@@ -6,7 +6,7 @@ import { AppError, getRequestId, handleApiError, ok } from '@/http/responses';
 
 const confirmSchema = z.object({
   quoteId: z.string().uuid(),
-  paymentMode: z.enum(['PREPAID', 'GATEWAY']).default('PREPAID'),
+  paymentMode: z.enum(['PREPAID', 'GATEWAY', 'COD']).default('COD'),
 });
 
 export async function POST(req: Request) {
@@ -109,6 +109,7 @@ export async function POST(req: Request) {
         orderId: created.id,
         orderNo: created.orderNo,
         serviceDate: totals.nextEligibleDate,
+        paymentMode: body.paymentMode,
         totalPaise: totalPaise.toString(10),
       };
 

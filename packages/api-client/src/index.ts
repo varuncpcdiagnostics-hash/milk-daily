@@ -216,23 +216,50 @@ export class MilkApiClient {
   getCart() {
     return this.request<{
       id: string;
-      items: Array<{ id: string; variantId: string; qty: number; intent: string }>;
+      items: Array<{
+        id: string;
+        variantId: string;
+        qty: number;
+        intent: string;
+        sku?: string;
+        packSize?: number;
+        unit?: string;
+        productName?: string;
+        pricePaise?: string;
+      }>;
     } | null>('/cart');
   }
 
   upsertCartItem(input: {
     variantId: string;
-    qty: number;
+    qty?: number;
+    delta?: number;
+    pin?: string;
+    addressLine1?: string;
     intent?: 'ONE_TIME' | 'SUBSCRIPTION';
     addressId?: string;
   }) {
     return this.request<{
       id: string;
-      items: Array<{ id: string; variantId: string; qty: number; intent: string }>;
+      items: Array<{
+        id: string;
+        variantId: string;
+        qty: number;
+        intent: string;
+        sku?: string;
+        packSize?: number;
+        unit?: string;
+        productName?: string;
+        pricePaise?: string;
+      }>;
     }>('/cart', {
       method: 'PUT',
       body: JSON.stringify(input),
     });
+  }
+
+  clearCart() {
+    return this.request<{ cleared: boolean }>('/cart', { method: 'DELETE' });
   }
 
   createCheckoutQuote(input: {
@@ -255,13 +282,14 @@ export class MilkApiClient {
   }
 
   confirmCheckout(
-    input: { quoteId: string; paymentMode?: 'PREPAID' | 'GATEWAY' },
+    input: { quoteId: string; paymentMode?: 'PREPAID' | 'GATEWAY' | 'COD' },
     idempotencyKey: string
   ) {
     return this.request<{
       orderId: string;
       orderNo: string;
       serviceDate: string;
+      paymentMode?: string;
       totalPaise: string;
     }>('/checkout/confirm', {
       method: 'POST',

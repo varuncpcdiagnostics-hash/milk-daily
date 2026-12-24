@@ -103,7 +103,25 @@ interface CustomerOrder {
 
 interface CustomerCart {
   id: string;
-  items: Array<{ id: string; variantId: string; qty: number; intent: string }>;
+  items: Array<{
+    id: string;
+    variantId: string;
+    qty: number;
+    intent: string;
+    sku?: string;
+    packSize?: number;
+    unit?: string;
+    productName?: string;
+    pricePaise?: string;
+  }>;
+}
+
+interface GuestCartItem {
+  variantId: string;
+  qty: number;
+  productName: string;
+  packLabel: string;
+  pricePaise: string;
 }
 
 interface CustomerQuote {
@@ -142,6 +160,10 @@ export default function StorefrontHomePage() {
   const [mySubs, setMySubs] = useState<CustomerSub[]>([]);
   const [myOrders, setMyOrders] = useState<CustomerOrder[]>([]);
   const [myCart, setMyCart] = useState<CustomerCart | null>(null);
+  const [guestCart, setGuestCart] = useState<GuestCartItem[]>([]);
+  const [oneTimePayMode, setOneTimePayMode] = useState<'COD' | 'GATEWAY' | 'PREPAID'>('COD');
+  const [oneTimeAddressLine, setOneTimeAddressLine] = useState('Chennai Pilot Delivery Address');
+  const [oneTimeBusy, setOneTimeBusy] = useState(false);
   const [myQuote, setMyQuote] = useState<CustomerQuote | null>(null);
   const [couponCode, setCouponCode] = useState('MORNING10');
   const [myTickets, setMyTickets] = useState<CustomerTicket[]>([]);
@@ -310,6 +332,23 @@ export default function StorefrontHomePage() {
       if (!res.ok) {
         setAuthError(tr(json?.error?.messageKey ?? 'error.unauthorized'));
       } else {
+        if (guestCart.length > 0) {
+          for (const g of guestCart) {
+            await fetch('/api/v1/cart', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'include',
+              body: JSON.stringify({
+                variantId: g.variantId,
+                qty: g.qty,
+                pin,
+                addressLine1: oneTimeAddressLine,
+                intent: 'ONE_TIME',
+              }),
+            });
+          }
+          setGuestCart([]);
+        }
         await refreshCustomerState();
         setShowOtpModal(false);
       }
@@ -369,16 +408,45 @@ export default function StorefrontHomePage() {
   }
 
   async function handleAddToCart(variantId: string) {
+    const matchedProd = products.find((p) => p.variants.some((v) => v.id === variantId));
+    const matchedVar = matchedProd?.variants.find((v) => v.id === variantId);
+
     if (!authUser?.customerId) {
-      setShowOtpModal(true);
+      setGuestCart((prev) => {
+        const idx = prev.findIndex((i) => i.variantId === variantId);
+        if (idx >= 0) {
+          return prev.map((item, k) => (k === idx ? { ...item, qty: Math.min(20, item.qty + 1) } : item));
+        }
+        return [
+          ...prev,
+          {
+            variantId,
+            qty: 1,
+            productName: matchedProd?.name ?? 'Dairy Item',
+            packLabel: matchedVar ? `${matchedVar.packSize} ${matchedVar.unit}` : 'Pack',
+            pricePaise: matchedVar?.pricePaise ?? '0',
+          },
+        ];
+      });
+      setMyQuote(null);
+      setDrawerTab('cart');
+      setShowPlansDrawer(true);
+      setDrawerNotice('Added to your one-time basket. Sign in with OTP when ready to place the order.');
       return;
     }
+
     setDrawerNotice(null);
     const res = await fetch('/api/v1/cart', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ variantId, qty: 1, intent: 'ONE_TIME' }),
+      body: JSON.stringify({
+        variantId,
+        delta: 1,
+        pin,
+        addressLine1: oneTimeAddressLine,
+        intent: 'ONE_TIME',
+      }),
     });
     const json = await res.json();
     if (res.ok) {
@@ -386,10 +454,82 @@ export default function StorefrontHomePage() {
       setMyQuote(null);
       setDrawerTab('cart');
       setShowPlansDrawer(true);
-      setDrawerNotice('Added item to cart for next morning delivery.');
+      setDrawerNotice('Added item for one-time next-morning delivery (no subscription).');
     } else {
       setDrawerNotice(tr(json?.error?.messageKey ?? 'error.validation'));
       setShowPlansDrawer(true);
+    }
+  }
+
+  async function handleUpdateCartQty(variantId: string, nextQty: number) {
+    if (!authUser?.customerId) {
+      setGuestCart((prev) =>
+        nextQty <= 0
+          ? prev.filter((i) => i.variantId !== variantId)
+          : prev.map((i) => (i.variantId === variantId ? { ...i, qty: Math.min(20, nextQty) } : i))
+      );
+      return;
+    }
+    const res = await fetch('/api/v1/cart', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ variantId, qty: Math.max(0, Math.min(20, nextQty)), intent: 'ONE_TIME' }),
+    });
+    const json = await res.json();
+    if (res.ok) {
+      setMyCart(json.data);
+      setMyQuote(null);
+    }
+  }
+
+  async function handlePlaceOneTimeOrder() {
+    if (!authUser?.customerId) {
+      setShowPlansDrawer(false);
+      setShowOtpModal(true);
+      return;
+    }
+    setOneTimeBusy(true);
+    setDrawerNotice(null);
+    try {
+      let quoteId = myQuote?.quoteId;
+      if (!quoteId) {
+        const qRes = await fetch('/api/v1/checkout/quote', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ couponCode: couponCode.trim() || undefined }),
+        });
+        const qJson = await qRes.json();
+        if (!qRes.ok) {
+          setDrawerNotice(tr(qJson?.error?.messageKey ?? 'error.validation'));
+          return;
+        }
+        setMyQuote(qJson.data);
+        quoteId = qJson.data.quoteId;
+      }
+
+      const res = await fetch('/api/v1/checkout/confirm', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': `checkout-${quoteId}`,
+        },
+        credentials: 'include',
+        body: JSON.stringify({ quoteId, paymentMode: oneTimePayMode }),
+      });
+      const json = await res.json();
+      if (res.ok) {
+        setMyQuote(null);
+        setMyCart(null);
+        setDrawerTab('orders');
+        setDrawerNotice(`One-time order ${json.data.orderNo} (${oneTimePayMode}) confirmed for ${json.data.serviceDate}!`);
+        await refreshCustomerState();
+      } else {
+        setDrawerNotice(tr(json?.error?.messageKey ?? 'error.validation'));
+      }
+    } finally {
+      setOneTimeBusy(false);
     }
   }
 
@@ -404,30 +544,6 @@ export default function StorefrontHomePage() {
     const json = await res.json();
     if (res.ok) {
       setMyQuote(json.data);
-    } else {
-      setDrawerNotice(tr(json?.error?.messageKey ?? 'error.validation'));
-    }
-  }
-
-  async function handleConfirmQuote() {
-    if (!myQuote) return;
-    setDrawerNotice(null);
-    const res = await fetch('/api/v1/checkout/confirm', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': `checkout-${myQuote.quoteId}`,
-      },
-      credentials: 'include',
-      body: JSON.stringify({ quoteId: myQuote.quoteId, paymentMode: 'PREPAID' }),
-    });
-    const json = await res.json();
-    if (res.ok) {
-      setMyQuote(null);
-      setMyCart(null);
-      setDrawerTab('orders');
-      setDrawerNotice(`Order ${json.data.orderNo} scheduled for ${json.data.serviceDate}.`);
-      await refreshCustomerState();
     } else {
       setDrawerNotice(tr(json?.error?.messageKey ?? 'error.validation'));
     }
@@ -557,6 +673,17 @@ export default function StorefrontHomePage() {
 
           <div className="flex flex-wrap items-center gap-2">
             <LanguageSwitcher locale={locale} onChange={setLocale} />
+            <Button
+              variant="outline"
+              onClick={() => {
+                setDrawerTab('cart');
+                setShowPlansDrawer(true);
+              }}
+              className="min-h-[38px] px-3 py-1 text-xs"
+            >
+              <ShoppingBag className="h-3.5 w-3.5 text-[#286344]" />
+              {tr('action.buyOnce')} ({authUser?.customerId ? myCart?.items.reduce((a, b) => a + b.qty, 0) ?? 0 : guestCart.reduce((a, b) => a + b.qty, 0)})
+            </Button>
             {authUser?.customerId && (
               <Button
                 variant="outline"
@@ -982,7 +1109,7 @@ export default function StorefrontHomePage() {
       </main>
 
       {/* Floating Cart Summary Pill when items waiting */}
-      {myCart && myCart.items.length > 0 && !showPlansDrawer && (
+      {((myCart?.items.length ?? 0) > 0 || guestCart.length > 0) && !showPlansDrawer && (
         <div className="fixed right-4 bottom-20 z-25 md:bottom-6">
           <button
             type="button"
@@ -993,7 +1120,12 @@ export default function StorefrontHomePage() {
             className="flex cursor-pointer items-center gap-2.5 rounded-full bg-[#173E2A] px-5 py-3 text-xs font-bold text-white shadow-xl ring-2 ring-[#F5C66B]/60 transition hover:bg-[#286344]"
           >
             <ShoppingBag className="h-4 w-4 text-[#F5C66B]" />
-            <span>{myCart.items.reduce((acc, i) => acc + i.qty, 0)} pack(s) in Cart · Checkout →</span>
+            <span>
+              {authUser?.customerId
+                ? (myCart?.items ?? []).reduce((acc, i) => acc + i.qty, 0)
+                : guestCart.reduce((acc, i) => acc + i.qty, 0)}{' '}
+              pack(s) · Buy Once →
+            </span>
           </button>
         </div>
       )}
@@ -1234,7 +1366,10 @@ export default function StorefrontHomePage() {
             <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-[#F7FAF4] p-1 text-xs font-semibold">
               {([
                 ['subs', tr('nav.subscriptions')],
-                ['cart', `Cart (${myCart?.items.length ?? 0})`],
+                [
+                  'cart',
+                  `Buy Once (${authUser?.customerId ? myCart?.items.reduce((a, b) => a + b.qty, 0) ?? 0 : guestCart.reduce((a, b) => a + b.qty, 0)})`,
+                ],
                 ['orders', `${tr('nav.orders')} (${myOrders.length})`],
                 ['support', 'Support'],
               ] as const).map(([key, label]) => (
@@ -1341,31 +1476,120 @@ export default function StorefrontHomePage() {
 
             {drawerTab === 'cart' && (
               <div className="space-y-3 text-xs">
-                {!myCart || myCart.items.length === 0 ? (
-                  <p className="text-[#20352B]/70">Your one-time cart is empty. Click &ldquo;{tr('action.buyOnce')}&rdquo; on any product.</p>
+                {((authUser?.customerId ? myCart?.items : guestCart) ?? []).length === 0 ? (
+                  <p className="text-[#20352B]/70">
+                    Your one-time basket is empty. Click &ldquo;{tr('action.buyOnce')}&rdquo; on any product to order once without a subscription.
+                  </p>
                 ) : (
                   <>
-                    <div className="space-y-1.5 rounded-2xl bg-[#F7FAF4] p-3">
-                      {myCart.items.map((item) => (
-                        <div key={item.id} className="flex justify-between font-medium">
-                          <span>Variant {item.variantId.slice(0, 8)}</span>
-                          <span className="font-bold">{item.qty} pack(s)</span>
+                    <div className="space-y-2 rounded-2xl bg-[#F7FAF4] p-3">
+                      {(authUser?.customerId
+                        ? (myCart?.items ?? []).map((item) => ({
+                            key: item.id,
+                            variantId: item.variantId,
+                            name: item.productName ?? `SKU ${item.sku ?? item.variantId.slice(0, 8)}`,
+                            packLabel: item.packSize ? `${item.packSize} ${item.unit}` : '',
+                            pricePaise: item.pricePaise ?? '0',
+                            qty: item.qty,
+                          }))
+                        : guestCart.map((g) => ({
+                            key: g.variantId,
+                            variantId: g.variantId,
+                            name: g.productName,
+                            packLabel: g.packLabel,
+                            pricePaise: g.pricePaise,
+                            qty: g.qty,
+                          }))
+                      ).map((item) => (
+                        <div key={item.key} className="flex items-center justify-between gap-2 rounded-xl bg-white p-2.5 ring-1 ring-[#286344]/10">
+                          <div>
+                            <div className="font-bold text-[#20352B]">{item.name}</div>
+                            <div className="text-[11px] text-[#20352B]/65">
+                              {item.packLabel} {Number(item.pricePaise) > 0 ? `· ${formatInrPaise(item.pricePaise, locale)}` : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateCartQty(item.variantId, item.qty - 1)}
+                              className="h-7 w-7 cursor-pointer rounded-lg border border-[#286344]/20 font-bold text-[#286344]"
+                            >
+                              -
+                            </button>
+                            <span className="tabular-nums w-5 text-center font-bold">{item.qty}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateCartQty(item.variantId, item.qty + 1)}
+                              className="h-7 w-7 cursor-pointer rounded-lg border border-[#286344]/20 font-bold text-[#286344]"
+                            >
+                              +
+                            </button>
+                          </div>
                         </div>
                       ))}
                     </div>
-                    <div className="flex gap-2">
-                      <input
-                        value={couponCode}
-                        onChange={(e) => setCouponCode(e.target.value)}
-                        placeholder="Coupon code (MORNING10)"
-                        className="min-h-[38px] flex-1 rounded-xl border border-[#286344]/20 px-3 text-xs"
-                      />
-                      <Button variant="outline" onClick={handleRequestQuote} className="min-h-[38px] px-3 py-1 text-xs">
-                        Get Quote
-                      </Button>
+
+                    {!authUser?.customerId && (
+                      <div className="space-y-1.5 rounded-2xl border border-[#286344]/12 bg-[#F7FAF4] p-3">
+                        <div className="font-semibold text-[#286344]">Delivery PIN & Address</div>
+                        <div className="grid grid-cols-3 gap-2">
+                          <input
+                            value={pin}
+                            onChange={(e) => setPin(e.target.value)}
+                            maxLength={6}
+                            placeholder="PIN"
+                            className="min-h-[36px] rounded-xl border border-[#286344]/20 bg-white px-2.5 text-xs"
+                          />
+                          <input
+                            value={oneTimeAddressLine}
+                            onChange={(e) => setOneTimeAddressLine(e.target.value)}
+                            placeholder="House / Street Address"
+                            className="col-span-2 min-h-[36px] rounded-xl border border-[#286344]/20 bg-white px-2.5 text-xs"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      <div className="font-semibold text-[#20352B]">Payment Method (No Subscription Required)</div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {([
+                          ['COD', 'Pay on Delivery'],
+                          ['GATEWAY', 'UPI / Card'],
+                          ['PREPAID', 'Wallet'],
+                        ] as const).map(([mode, label]) => (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => setOneTimePayMode(mode)}
+                            className={`min-h-[36px] cursor-pointer rounded-xl px-2 py-1 text-[11px] font-bold transition ${
+                              oneTimePayMode === mode
+                                ? 'bg-[#286344] text-white'
+                                : 'bg-[#F7FAF4] text-[#20352B] ring-1 ring-[#286344]/15'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
+
+                    {authUser?.customerId && (
+                      <div className="flex gap-2">
+                        <input
+                          value={couponCode}
+                          onChange={(e) => setCouponCode(e.target.value)}
+                          placeholder="Coupon code (MORNING10)"
+                          className="min-h-[38px] flex-1 rounded-xl border border-[#286344]/20 px-3 text-xs"
+                        />
+                        <Button variant="outline" onClick={handleRequestQuote} className="min-h-[38px] px-3 py-1 text-xs">
+                          Check Quote
+                        </Button>
+                      </div>
+                    )}
+
                     {myQuote && (
-                      <div className="space-y-2 rounded-2xl border border-[#286344]/20 bg-[#EEF5EE] p-3">
+                      <div className="space-y-1.5 rounded-2xl border border-[#286344]/20 bg-[#EEF5EE] p-3">
                         <div className="flex justify-between">
                           <span>Delivery Date</span>
                           <span className="font-bold">{myQuote.nextEligibleDate}</span>
@@ -1378,11 +1602,20 @@ export default function StorefrontHomePage() {
                           <span>Total Payable</span>
                           <span className="tabular-nums">{formatInrPaise(myQuote.totalPaise, locale)}</span>
                         </div>
-                        <Button onClick={handleConfirmQuote} className="w-full text-xs">
-                          Confirm Prepaid Order
-                        </Button>
                       </div>
                     )}
+
+                    <Button
+                      onClick={authUser?.customerId ? handlePlaceOneTimeOrder : () => { setShowPlansDrawer(false); setShowOtpModal(true); }}
+                      disabled={oneTimeBusy}
+                      className="w-full text-xs"
+                    >
+                      {!authUser?.customerId
+                        ? 'Sign in with OTP to Place One-Time Order'
+                        : oneTimeBusy
+                          ? 'Placing Order...'
+                          : `Place One-Time Order (${oneTimePayMode})`}
+                    </Button>
                   </>
                 )}
               </div>

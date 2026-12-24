@@ -4,6 +4,13 @@ import type { Locale, ProductDto, ServiceabilityResponse } from '@milk/contracts
 import { formatInrPaise, t } from '@milk/i18n';
 import { customerApi, getAccessToken } from '../src/api';
 
+interface BagItem {
+  variantId: string;
+  name: string;
+  qty: number;
+  pricePaise: string;
+}
+
 export default function CustomerHomeScreen() {
   const [locale, setLocale] = useState<Locale>('en');
   const [pin, setPin] = useState('600024');
@@ -11,6 +18,8 @@ export default function CustomerHomeScreen() {
   const [products, setProducts] = useState<ProductDto[]>([]);
   const [subMode, setSubMode] = useState<'DAILY' | 'ALTERNATE' | 'MWF'>('DAILY');
   const [silentDrop, setSilentDrop] = useState(true);
+  const [bag, setBag] = useState<BagItem[]>([]);
+  const [payMode, setPayMode] = useState<'COD' | 'GATEWAY' | 'PREPAID'>('COD');
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -52,21 +61,50 @@ export default function CustomerHomeScreen() {
     }
   }
 
-  async function handleQuickBuyOnce(variantId: string) {
+  function addToOneTimeBag(product: ProductDto, variantId: string, pricePaise: string) {
+    setActionNotice(null);
+    setBag((prev) => {
+      const existing = prev.find((i) => i.variantId === variantId);
+      if (existing) {
+        return prev.map((i) => (i.variantId === variantId ? { ...i, qty: Math.min(20, i.qty + 1) } : i));
+      }
+      return [...prev, { variantId, name: product.name, qty: 1, pricePaise }];
+    });
+  }
+
+  function updateBagQty(variantId: string, nextQty: number) {
+    setBag((prev) =>
+      nextQty <= 0
+        ? prev.filter((i) => i.variantId !== variantId)
+        : prev.map((i) => (i.variantId === variantId ? { ...i, qty: Math.min(20, nextQty) } : i))
+    );
+  }
+
+  async function handleCheckoutBag() {
+    if (bag.length === 0) return;
     setActionNotice(null);
     const token = await getAccessToken();
     if (!token) {
-      setActionNotice('Please sign in on the Profile tab first.');
+      setActionNotice('Sign in on the Profile tab with OTP to place your one-time order.');
       return;
     }
     try {
-      await customerApi.upsertCartItem({ variantId, qty: 1, intent: 'ONE_TIME' });
+      await customerApi.clearCart().catch(() => null);
+      for (const item of bag) {
+        await customerApi.upsertCartItem({
+          variantId: item.variantId,
+          qty: item.qty,
+          pin,
+          intent: 'ONE_TIME',
+        });
+      }
       const quote = await customerApi.createCheckoutQuote({});
       const confirmed = await customerApi.confirmCheckout(
-        { quoteId: quote.data.quoteId, paymentMode: 'PREPAID' },
+        { quoteId: quote.data.quoteId, paymentMode: payMode },
         `mobile-${quote.data.quoteId}`
       );
-      setActionNotice(`Order ${confirmed.data.orderNo} scheduled for ${confirmed.data.serviceDate}.`);
+      setBag([]);
+      setActionNotice(`One-time order ${confirmed.data.orderNo} (${payMode}) scheduled for ${confirmed.data.serviceDate}!`);
     } catch (err) {
       setActionNotice(err instanceof Error ? err.message : t(locale, 'error.validation'));
     }
@@ -95,9 +133,46 @@ export default function CustomerHomeScreen() {
         <Text style={styles.heroSubtitle}>{t(locale, 'storefront.heroTitle')}</Text>
         <View style={styles.trustChips}>
           <Text style={styles.trustChip}>✓ 21:00 IST Cutoff</Text>
-          <Text style={styles.trustChip}>✓ Glass Returnable</Text>
+          <Text style={styles.trustChip}>✓ Buy Once or Subscribe</Text>
         </View>
       </View>
+
+      {/* One-Time Checkout Basket (No Subscription Needed) */}
+      {bag.length > 0 && (
+        <View style={styles.bagCard}>
+          <Text style={styles.bagTitle}>One-Time Order Bag (No Subscription)</Text>
+          {bag.map((item) => (
+            <View key={item.variantId} style={styles.bagItemRow}>
+              <Text style={styles.bagItemName}>{item.name}</Text>
+              <View style={styles.qtyGroup}>
+                <Pressable onPress={() => updateBagQty(item.variantId, item.qty - 1)} style={styles.qtyBtn}>
+                  <Text style={styles.qtyBtnText}>-</Text>
+                </Pressable>
+                <Text style={styles.qtyVal}>{item.qty}</Text>
+                <Pressable onPress={() => updateBagQty(item.variantId, item.qty + 1)} style={styles.qtyBtn}>
+                  <Text style={styles.qtyBtnText}>+</Text>
+                </Pressable>
+              </View>
+            </View>
+          ))}
+          <View style={styles.modeRow}>
+            {(['COD', 'GATEWAY', 'PREPAID'] as const).map((m) => (
+              <Pressable
+                key={m}
+                onPress={() => setPayMode(m)}
+                style={[styles.modePill, payMode === m && styles.modePillActive]}
+              >
+                <Text style={[styles.modeText, payMode === m && styles.modeTextActive]}>
+                  {m === 'COD' ? 'Pay on Delivery' : m === 'GATEWAY' ? 'UPI / Card' : 'Wallet'}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          <Pressable onPress={handleCheckoutBag} style={styles.button}>
+            <Text style={styles.buttonText}>Place One-Time Order ({payMode})</Text>
+          </Pressable>
+        </View>
+      )}
 
       {/* Morning Doorstep & Schedule Benchmark Bar */}
       <View style={styles.prefCard}>
@@ -180,7 +255,10 @@ export default function CustomerHomeScreen() {
             )}
             {v && (
               <View style={styles.ctaRow}>
-                <Pressable onPress={() => handleQuickBuyOnce(v.id)} style={styles.outlineBtn}>
+                <Pressable
+                  onPress={() => addToOneTimeBag(p, v.id, v.pricePaise ?? '0')}
+                  style={styles.outlineBtn}
+                >
                   <Text style={styles.outlineText}>{t(locale, 'action.buyOnce')}</Text>
                 </Pressable>
                 <Pressable onPress={() => handleSubscribe(v.id)} style={styles.primaryMiniBtn}>
@@ -195,8 +273,8 @@ export default function CustomerHomeScreen() {
       {/* App Benchmark Card */}
       <View style={styles.compareCard}>
         <Text style={styles.compareTitle}>Why Nila Dairy vs Other Delivery Apps</Text>
+        <Text style={styles.compareLine}>✓ One-time trial orders (COD/UPI) OR flexible daily plans</Text>
         <Text style={styles.compareLine}>✓ Batch-level Lactometer QC Gate before dispatch</Text>
-        <Text style={styles.compareLine}>✓ Mon–Sun custom schedule, Vacation pause & +1 Extra Pack</Text>
         <Text style={styles.compareLine}>✓ Native Tamil, Malayalam & English storefront + Rider app</Text>
       </View>
     </ScrollView>
@@ -216,6 +294,14 @@ const styles = StyleSheet.create({
   heroSubtitle: { fontSize: 14, color: '#EEF5EE', lineHeight: 20 },
   trustChips: { flexDirection: 'row', gap: 8, paddingTop: 4 },
   trustChip: { backgroundColor: 'rgba(255,255,255,0.16)', color: '#FFFFFF', fontSize: 11, fontWeight: '700', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
+  bagCard: { backgroundColor: '#FFFFFF', borderRadius: 18, padding: 14, gap: 10, borderWidth: 2, borderColor: '#173E2A' },
+  bagTitle: { fontSize: 14, fontWeight: '800', color: '#173E2A' },
+  bagItemRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  bagItemName: { fontSize: 13, fontWeight: '600', color: '#20352B', flex: 1 },
+  qtyGroup: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  qtyBtn: { width: 28, height: 28, borderRadius: 8, borderWidth: 1, borderColor: '#173E2A', alignItems: 'center', justifyContent: 'center' },
+  qtyBtnText: { fontWeight: '800', color: '#173E2A' },
+  qtyVal: { fontWeight: '700', fontSize: 13, minWidth: 18, textAlign: 'center' },
   prefCard: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 12, gap: 10, borderWidth: 1, borderColor: '#E2ECE2' },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   prefLabel: { fontSize: 12, fontWeight: '700', color: '#20352B' },
