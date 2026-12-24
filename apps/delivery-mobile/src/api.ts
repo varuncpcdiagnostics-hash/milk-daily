@@ -18,8 +18,8 @@ export async function clearRiderTokens() {
   await SecureStore.deleteItemAsync(REFRESH_KEY);
 }
 
-const API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_BASE_URL ?? 'http://localhost:3000/api/v1';
+export const API_BASE_URL =
+  process.env.EXPO_PUBLIC_API_BASE_URL ?? 'https://milk-daily.vercel.app/api/v1';
 
 export const riderApi = new MilkApiClient({
   baseUrl: API_BASE_URL,

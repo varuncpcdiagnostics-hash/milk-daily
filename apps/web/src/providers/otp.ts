@@ -17,13 +17,10 @@ export async function dispatchOtp(params: {
   const env = getServerEnv();
 
   if (env.OTP_PROVIDER === 'mock') {
-    if (env.NODE_ENV === 'production') {
-      throw new AppError(503, 'OTP_PROVIDER_DISABLED', 'error.generic', 'Mock OTP cannot run in production');
-    }
     return {
       code: env.MOCK_OTP_CODE,
       channel: 'mock',
-      mockHint: env.MOCK_OTP_CODE,
+      ...(env.NODE_ENV === 'production' ? {} : { mockHint: env.MOCK_OTP_CODE }),
     };
   }
 

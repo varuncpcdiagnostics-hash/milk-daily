@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { t } from '@milk/i18n';
-import { clearRiderTokens, getRiderAccessToken, riderApi } from '../src/api';
+import { API_BASE_URL, clearRiderTokens, getRiderAccessToken, riderApi } from '../src/api';
 import { countPendingOfflineOps } from '../src/storage/offlineQueue';
 
 export default function RiderClosureScreen() {
@@ -40,6 +40,7 @@ export default function RiderClosureScreen() {
       <Text style={styles.heading}>{t('en', 'rider.closure')}</Text>
 
       <View style={styles.summaryCard}>
+        <Text style={styles.statRow}>Backend API: {API_BASE_URL}</Text>
         <Text style={styles.statRow}>Total Stops Assigned: {totalStops}</Text>
         <Text style={styles.statRow}>Delivered / Partial: {completedStops}</Text>
         <Text style={styles.statRow}>Failed / Undelivered: {failedStops}</Text>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { Locale } from '@milk/contracts';
 import { t } from '@milk/i18n';
-import { clearTokens, customerApi, getAccessToken, saveTokens } from '../src/api';
+import { API_BASE_URL, clearTokens, customerApi, getAccessToken, saveTokens } from '../src/api';
 
 export default function ProfileTab() {
   const [locale, setLocale] = useState<Locale>('en');
@@ -86,6 +86,7 @@ export default function ProfileTab() {
     <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.heading}>{t(locale, 'auth.customerTitle')}</Text>
       <Text style={styles.status}>{status}</Text>
+      <Text style={styles.meta}>API Endpoint: {API_BASE_URL}</Text>
 
       <View style={styles.langRow}>
         {(['en', 'ta', 'ml'] as const).map((loc) => (

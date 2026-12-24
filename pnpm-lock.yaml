@@ -200,6 +200,9 @@ importers:
 
   android/customer-app:
     dependencies:
+      '@babel/runtime':
+        specifier: ^7.25.0
+        version: 7.29.20
       '@expo/vector-icons':
         specifier: ^14.0.4
         version: 14.0.4
@@ -288,6 +291,9 @@ importers:
 
   android/delivery-app:
     dependencies:
+      '@babel/runtime':
+        specifier: ^7.25.0
+        version: 7.29.20
       '@expo/vector-icons':
         specifier: ^14.0.4
         version: 14.0.4
