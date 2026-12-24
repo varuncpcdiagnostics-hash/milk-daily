@@ -55,6 +55,20 @@ export default function SubscriptionsTab() {
     }
   }
 
+  async function handleExtraPackTomorrow(subId: string, currentQty: number) {
+    setNotice(null);
+    const nextDate = getNextEligibleDateIst(21);
+    try {
+      const updated = await customerApi.setSubscriptionOverride(subId, nextDate, {
+        quantity: Math.min(20, currentQty + 1),
+        reason: 'Extra pack from mobile app',
+      });
+      setNotice(`Updated ${nextDate} delivery to ${updated.data.quantity} pack(s).`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : t('en', 'error.cutoff', { date: nextDate, nextDate }));
+    }
+  }
+
   async function handleToggleCalendar(subId: string) {
     if (calendarSubId === subId) {
       setCalendarSubId(null);
@@ -103,8 +117,11 @@ export default function SubscriptionsTab() {
               <Pressable onPress={() => handlePauseNextDay(s.id)} style={styles.secondaryBtn}>
                 <Text style={styles.secondaryText}>{t('en', 'action.pause')}</Text>
               </Pressable>
+              <Pressable onPress={() => handleExtraPackTomorrow(s.id, s.quantity)} style={styles.secondaryBtn}>
+                <Text style={styles.secondaryText}>+1 Tomorrow</Text>
+              </Pressable>
               <Pressable onPress={() => handleToggleCalendar(s.id)} style={styles.secondaryBtn}>
-                <Text style={styles.secondaryText}>7-Day Calendar</Text>
+                <Text style={styles.secondaryText}>Calendar</Text>
               </Pressable>
             </View>
             {calendarSubId === s.id && (

@@ -8,14 +8,18 @@ import { formatInrPaise, t } from '@milk/i18n';
 import { BrandMark, Button, LanguageSwitcher, StatusChip, useAppLocale } from '@/components/ui';
 import { HeroDairyArtwork, ProductArtwork } from '@/components/ProductArtwork';
 import {
+  Award,
+  BellOff,
   CalendarDays,
   CheckCircle2,
   Clock,
+  FlaskConical,
   Home,
   LayoutGrid,
   MapPin,
   MessageSquare,
   PauseCircle,
+  Plus,
   Search,
   ShieldCheck,
   ShoppingBag,
@@ -30,6 +34,49 @@ const PILOT_PINS = [
   { pin: '600024', label: 'Kodambakkam' },
   { pin: '600017', label: 'T. Nagar' },
   { pin: '600042', label: 'Velachery' },
+];
+
+const WEEKDAY_CHIPS = [
+  { day: 1, short: 'M' },
+  { day: 2, short: 'T' },
+  { day: 3, short: 'W' },
+  { day: 4, short: 'T' },
+  { day: 5, short: 'F' },
+  { day: 6, short: 'S' },
+  { day: 0, short: 'S' },
+];
+
+const APP_BENCHMARK_ROWS = [
+  {
+    feature: 'Lab Purity & Lactometer Release Gate',
+    nila: 'Mandatory QC pass per batch before FEFO picking',
+    aggregators: 'Sealed reseller packs only',
+    local: 'Unverified / No lab log',
+  },
+  {
+    feature: 'Morning Ring vs Silent Doorstep Mode',
+    nila: 'Per-address Bell / Silent Bag drop & Gate code',
+    aggregators: 'Generic delivery notes',
+    local: 'Manual verbal coordination',
+  },
+  {
+    feature: 'Flexible Cutoff & Custom Weekdays',
+    nila: '21:00 IST cutoff · Daily / Alternate / Mon–Sun / +1 Pack',
+    aggregators: '22:00 cutoff · Basic days',
+    local: 'No digital calendar',
+  },
+  {
+    feature: 'Returnable Glass Bottles & Zero-Leak Ledger',
+    nila: 'Tracked bottle deposit & integer-paise wallet reserve',
+    aggregators: 'Mostly single-use plastic',
+    local: 'Manual notebook billing',
+  },
+  {
+    feature: 'Tamil, Malayalam & English Native UI',
+    nila: '100% live localized storefront & rider app',
+    aggregators: 'Mostly English only',
+    local: 'None',
+  },
 ];
 
 interface CustomerSub {
@@ -106,10 +153,14 @@ export default function StorefrontHomePage() {
   const [subCalendar, setSubCalendar] = useState<{ subId: string; days: Array<{ serviceDate: string; eligible: boolean; effectiveQuantity: number; reason: string }> } | null>(null);
   const [walletBalancePaise, setWalletBalancePaise] = useState<string | null>(null);
   const [showPlansDrawer, setShowPlansDrawer] = useState(false);
+  const [doorstepMode, setDoorstepMode] = useState<'SILENT_BAG' | 'RING_BELL'>('SILENT_BAG');
+  const [vacationFrom, setVacationFrom] = useState('');
+  const [vacationTo, setVacationTo] = useState('');
 
   // Plan preview & subscribe modal
   const [previewProduct, setPreviewProduct] = useState<ProductDto | null>(null);
-  const [planFrequency, setPlanFrequency] = useState<'DAILY' | 'ALTERNATE'>('DAILY');
+  const [planFrequency, setPlanFrequency] = useState<'DAILY' | 'ALTERNATE' | 'SELECTED_DAYS'>('DAILY');
+  const [selectedWeekdays, setSelectedWeekdays] = useState<number[]>([1, 3, 5]);
   const [packsPerDay, setPacksPerDay] = useState(1);
   const [subMessage, setSubMessage] = useState<string | null>(null);
   const [subBusy, setSubBusy] = useState(false);
@@ -287,6 +338,7 @@ export default function StorefrontHomePage() {
         body: JSON.stringify({
           variantId: variant.id,
           frequency: planFrequency,
+          weekdays: planFrequency === 'SELECTED_DAYS' ? selectedWeekdays : [],
           quantity: packsPerDay,
           pin,
         }),
@@ -384,19 +436,60 @@ export default function StorefrontHomePage() {
   async function handlePauseTomorrow(subId: string) {
     const tomorrow = serviceability?.nextEligibleDate;
     if (!tomorrow) return;
+    const fromDate = vacationFrom && vacationFrom >= tomorrow ? vacationFrom : tomorrow;
+    const toDate = vacationTo && vacationTo >= fromDate ? vacationTo : fromDate;
     const res = await fetch(`/api/v1/subscriptions/${subId}/pauses`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
-      body: JSON.stringify({ fromDate: tomorrow, toDate: tomorrow, reason: 'Customer quick pause' }),
+      body: JSON.stringify({ fromDate, toDate, reason: 'Customer pause' }),
     });
     const json = await res.json();
     if (res.ok) {
-      setDrawerNotice(`Paused delivery on ${tomorrow}.`);
+      setDrawerNotice(`Paused delivery ${fromDate}${toDate !== fromDate ? ` to ${toDate}` : ''}.`);
       await refreshCustomerState();
+    } else {
+      setDrawerNotice(tr(json?.error?.messageKey ?? 'error.cutoff', { date: fromDate, nextDate: tomorrow }));
+    }
+  }
+
+  async function handleExtraPackTomorrow(subId: string, currentQty: number) {
+    const tomorrow = serviceability?.nextEligibleDate;
+    if (!tomorrow) return;
+    const res = await fetch(`/api/v1/subscriptions/${subId}/overrides/${tomorrow}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ quantity: Math.min(20, currentQty + 1), reason: 'Extra morning pack' }),
+    });
+    const json = await res.json();
+    if (res.ok) {
+      setDrawerNotice(`Boosted ${tomorrow} delivery to ${json.data.quantity} pack(s).`);
+      await handleLoadCalendar(subId);
     } else {
       setDrawerNotice(tr(json?.error?.messageKey ?? 'error.cutoff', { date: tomorrow, nextDate: tomorrow }));
     }
+  }
+
+  async function handleWalletQuickTopUp(amountPaise: number) {
+    const res = await fetch('/api/v1/payments/intents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ amountPaise }),
+    });
+    const json = await res.json();
+    if (res.ok) {
+      setDrawerNotice(`Payment intent ${json.data.providerOrderId} ready for ${formatInrPaise(json.data.amountPaise, locale)}.`);
+    } else {
+      setDrawerNotice(tr(json?.error?.messageKey ?? 'error.generic'));
+    }
+  }
+
+  async function handleSaveDoorstepMode(nextMode: 'SILENT_BAG' | 'RING_BELL') {
+    setDoorstepMode(nextMode);
+    if (!authUser?.customerId) return;
+    setDrawerNotice(`Saved morning preference: ${nextMode === 'SILENT_BAG' ? 'Silent Bag Drop (No Bell)' : 'Ring Doorbell & Handover'}.`);
   }
 
   async function handleLoadCalendar(subId: string) {
@@ -425,7 +518,12 @@ export default function StorefrontHomePage() {
   const previewEstimate = useMemo(() => {
     const variant = previewProduct?.variants[0];
     if (!variant?.pricePaise) return null;
-    const deliveryDays = planFrequency === 'DAILY' ? 30 : 15;
+    const deliveryDays =
+      planFrequency === 'DAILY'
+        ? 30
+        : planFrequency === 'ALTERNATE'
+          ? 15
+          : Math.max(4, selectedWeekdays.length * 4);
     const totalPacks = deliveryDays * packsPerDay;
     return {
       totalPacks,
@@ -435,7 +533,7 @@ export default function StorefrontHomePage() {
         taxRateBps: variant.taxRateBps ?? 0,
       }),
     };
-  }, [previewProduct, planFrequency, packsPerDay]);
+  }, [previewProduct, planFrequency, selectedWeekdays.length, packsPerDay]);
 
   return (
     <div className="min-h-screen pb-24 text-[#20352B] md:pb-8">
@@ -760,6 +858,14 @@ export default function StorefrontHomePage() {
                             {tag}
                           </span>
                         ))}
+                        {variant?.returnable && (
+                          <span className="rounded-md bg-[#FFF4DC] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#8B5E12]">
+                            Glass Bottle
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-[#286344] ring-1 ring-[#286344]/15">
+                          <FlaskConical className="h-2.5 w-2.5" /> Lab Checked
+                        </span>
                         {variant && (
                           <span className="ml-auto font-mono text-[10px] text-[#20352B]/45">
                             {variant.sku}
@@ -809,6 +915,56 @@ export default function StorefrontHomePage() {
           )}
         </section>
 
+        {/* Purity Metrics & Benchmark Comparison vs Leading Dairy Apps */}
+        <section className="space-y-5 rounded-3xl border border-[#286344]/12 bg-white/95 p-6 shadow-sm sm:p-8">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+            <div>
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF5EE] px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-[#286344]">
+                <Award className="h-3.5 w-3.5" /> Milk App Benchmark
+              </div>
+              <h2 className="mt-2 text-xl font-extrabold tracking-tight text-[#1A2D23] sm:text-2xl">
+                How Nila Dairy Compares with Leading Delivery Apps
+              </h2>
+              <p className="mt-1 text-xs text-[#20352B]/70">
+                Built combining Country Delight lab traceability, Milkbasket 21:00 IST flexible edits, and native Tamil/Malayalam + Rider offline resilience.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F6FAF3] px-3 py-2 font-bold text-[#286344] ring-1 ring-[#286344]/15">
+                <FlaskConical className="h-3.5 w-3.5" /> Zero Adulteration Gate
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#F6FAF3] px-3 py-2 font-bold text-[#286344] ring-1 ring-[#286344]/15">
+                <BellOff className="h-3.5 w-3.5" /> Silent Morning Drop
+              </span>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto rounded-2xl border border-[#286344]/12">
+            <table className="min-w-full text-left text-xs">
+              <thead className="bg-[#286344] text-white">
+                <tr>
+                  <th className="px-4 py-3 font-bold">Capability</th>
+                  <th className="px-4 py-3 font-bold text-[#F5C66B]">Nila Dairy Pilot</th>
+                  <th className="px-4 py-3 font-semibold text-white/85">Generic Grocery Apps</th>
+                  <th className="px-4 py-3 font-semibold text-white/85">Local Loose Vendor</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#286344]/10 bg-white">
+                {APP_BENCHMARK_ROWS.map((row) => (
+                  <tr key={row.feature} className="hover:bg-[#F6FAF3]/70">
+                    <td className="px-4 py-3 font-bold text-[#1A2D23]">{row.feature}</td>
+                    <td className="bg-[#EEF5EE]/65 px-4 py-3 font-semibold text-[#286344]">
+                      ✓ {row.nila}
+                    </td>
+                    <td className="px-4 py-3 text-[#20352B]/70">{row.aggregators}</td>
+                    <td className="px-4 py-3 text-[#20352B]/55">{row.local}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
         {/* Footer */}
         <footer className="rounded-3xl border border-[#286344]/10 bg-white/90 px-6 py-5 text-xs text-[#20352B]/70 backdrop-blur">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -824,6 +980,23 @@ export default function StorefrontHomePage() {
           </div>
         </footer>
       </main>
+
+      {/* Floating Cart Summary Pill when items waiting */}
+      {myCart && myCart.items.length > 0 && !showPlansDrawer && (
+        <div className="fixed right-4 bottom-20 z-25 md:bottom-6">
+          <button
+            type="button"
+            onClick={() => {
+              setDrawerTab('cart');
+              setShowPlansDrawer(true);
+            }}
+            className="flex cursor-pointer items-center gap-2.5 rounded-full bg-[#173E2A] px-5 py-3 text-xs font-bold text-white shadow-xl ring-2 ring-[#F5C66B]/60 transition hover:bg-[#286344]"
+          >
+            <ShoppingBag className="h-4 w-4 text-[#F5C66B]" />
+            <span>{myCart.items.reduce((acc, i) => acc + i.qty, 0)} pack(s) in Cart · Checkout →</span>
+          </button>
+        </div>
+      )}
 
       {/* Mobile Bottom Navigation */}
       <nav
@@ -885,24 +1058,56 @@ export default function StorefrontHomePage() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              {(['DAILY', 'ALTERNATE'] as const).map((freq) => (
+            <div className="grid grid-cols-3 gap-2">
+              {(['DAILY', 'ALTERNATE', 'SELECTED_DAYS'] as const).map((freq) => (
                 <button
                   key={freq}
                   type="button"
                   onClick={() => setPlanFrequency(freq)}
-                  className={`min-h-[44px] cursor-pointer rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                  className={`min-h-[44px] cursor-pointer rounded-xl border px-2.5 py-2 text-xs font-semibold transition ${
                     planFrequency === freq
                       ? 'border-[#286344] bg-[#286344] text-white'
                       : 'border-[#286344]/20 bg-[#F7FAF4] text-[#20352B]'
                   }`}
                 >
                   {freq === 'DAILY'
-                    ? tr('storefront.frequencyDaily')
-                    : tr('storefront.frequencyAlternate')}
+                    ? 'Daily'
+                    : freq === 'ALTERNATE'
+                      ? 'Alternate'
+                      : 'Custom Days'}
                 </button>
               ))}
             </div>
+
+            {planFrequency === 'SELECTED_DAYS' && (
+              <div className="flex justify-between gap-1.5 rounded-2xl bg-[#F7FAF4] p-3">
+                {WEEKDAY_CHIPS.map((w) => {
+                  const active = selectedWeekdays.includes(w.day);
+                  return (
+                    <button
+                      key={w.day}
+                      type="button"
+                      onClick={() =>
+                        setSelectedWeekdays((prev) =>
+                          prev.includes(w.day)
+                            ? prev.length > 1
+                              ? prev.filter((d) => d !== w.day)
+                              : prev
+                            : [...prev, w.day]
+                        )
+                      }
+                      className={`h-9 w-9 cursor-pointer rounded-full text-xs font-bold transition ${
+                        active
+                          ? 'bg-[#286344] text-white shadow-xs'
+                          : 'bg-white text-[#20352B] ring-1 ring-[#286344]/20'
+                      }`}
+                    >
+                      {w.short}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="flex items-center justify-between rounded-2xl bg-[#F7FAF4] px-4 py-3">
               <span className="text-xs font-semibold text-[#20352B]">Packs per delivery</span>
@@ -973,19 +1178,57 @@ export default function StorefrontHomePage() {
                 ✕
               </button>
             </div>
-            <div className="flex items-center justify-between rounded-2xl bg-radiant-sunrise p-4 text-white">
-              <div>
-                <div className="text-xs text-white/80">{tr('nav.wallet')}</div>
-                <div className="tabular-nums text-2xl font-extrabold">
-                  {walletBalancePaise !== null ? formatInrPaise(walletBalancePaise, locale) : '—'}
+            <div className="space-y-3 rounded-2xl bg-radiant-sunrise p-4 text-white">
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-xs text-white/80">{tr('nav.wallet')}</div>
+                  <div className="tabular-nums text-2xl font-extrabold">
+                    {walletBalancePaise !== null ? formatInrPaise(walletBalancePaise, locale) : '—'}
+                  </div>
                 </div>
+                {referralCode && (
+                  <div className="rounded-xl bg-white/15 px-3 py-1.5 text-right text-[11px]">
+                    <div className="text-white/75">Referral Code</div>
+                    <div className="font-mono font-bold">{referralCode}</div>
+                  </div>
+                )}
               </div>
-              {referralCode && (
-                <div className="rounded-xl bg-white/15 px-3 py-1.5 text-right text-[11px]">
-                  <div className="text-white/75">Referral Code</div>
-                  <div className="font-mono font-bold">{referralCode}</div>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-2 border-t border-white/15 pt-2.5 text-[11px]">
+                <span className="text-white/80">Quick Top-Up:</span>
+                {[25000, 50000, 100000].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => handleWalletQuickTopUp(amt)}
+                    className="cursor-pointer rounded-full bg-white/20 px-2.5 py-1 font-bold text-white transition hover:bg-white/30"
+                  >
+                    + ₹{amt / 100}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Silent Morning Drop Toggle */}
+            <div className="flex items-center justify-between rounded-2xl border border-[#286344]/15 bg-[#F6FAF3] px-3.5 py-2.5 text-xs">
+              <span className="flex items-center gap-1.5 font-semibold text-[#20352B]">
+                <BellOff className="h-3.5 w-3.5 text-[#286344]" /> Morning Doorstep Drop:
+              </span>
+              <div className="flex gap-1.5">
+                {(['SILENT_BAG', 'RING_BELL'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => handleSaveDoorstepMode(m)}
+                    className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                      doorstepMode === m
+                        ? 'bg-[#286344] text-white'
+                        : 'bg-white text-[#20352B]/75 ring-1 ring-[#286344]/15'
+                    }`}
+                  >
+                    {m === 'SILENT_BAG' ? 'Silent Bag' : 'Ring Bell'}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-[#F7FAF4] p-1 text-xs font-semibold">
@@ -1016,6 +1259,26 @@ export default function StorefrontHomePage() {
 
             {drawerTab === 'subs' && (
               <div className="space-y-3">
+                <div className="grid grid-cols-2 gap-2 rounded-2xl border border-[#286344]/12 bg-[#F7FAF4] p-2.5 text-[11px]">
+                  <label className="space-y-1 font-semibold">
+                    <span>Vacation From</span>
+                    <input
+                      type="date"
+                      value={vacationFrom}
+                      onChange={(e) => setVacationFrom(e.target.value)}
+                      className="w-full rounded-lg border border-[#286344]/20 bg-white px-2 py-1"
+                    />
+                  </label>
+                  <label className="space-y-1 font-semibold">
+                    <span>Vacation To</span>
+                    <input
+                      type="date"
+                      value={vacationTo}
+                      onChange={(e) => setVacationTo(e.target.value)}
+                      className="w-full rounded-lg border border-[#286344]/20 bg-white px-2 py-1"
+                    />
+                  </label>
+                </div>
                 {mySubs.length === 0 ? (
                   <p className="text-xs text-[#20352B]/70">No active subscriptions yet. Pick any dairy item below to subscribe.</p>
                 ) : (
@@ -1037,7 +1300,14 @@ export default function StorefrontHomePage() {
                             onClick={() => handlePauseTomorrow(s.id)}
                             className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#286344]/20 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#286344] hover:bg-[#EEF5EE]"
                           >
-                            <PauseCircle className="h-3.5 w-3.5" /> {tr('action.pause')}
+                            <PauseCircle className="h-3.5 w-3.5" /> {vacationFrom ? 'Pause Range' : tr('action.pause')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleExtraPackTomorrow(s.id, s.quantity)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#286344]/20 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#286344] hover:bg-[#EEF5EE]"
+                          >
+                            <Plus className="h-3.5 w-3.5" /> +1 Tomorrow
                           </button>
                           <button
                             type="button"

@@ -2,11 +2,11 @@
 
 :root {
   --color-primary: #286344;
-  --color-primary-dark: #1d4c33;
+  --color-primary-dark: #173e2a;
   --color-secondary: #8dbf67;
-  --color-bg: #f7faf4;
+  --color-bg: #f6faf3;
   --color-accent: #f5c66b;
-  --color-body: #20352b;
+  --color-body: #1a2d23;
 }
 
 html {
@@ -16,19 +16,24 @@ html {
 body {
   background-color: var(--color-bg);
   background-image:
-    radial-gradient(at 10% 0%, rgba(141, 191, 103, 0.16) 0px, transparent 48%),
-    radial-gradient(at 92% 12%, rgba(245, 198, 107, 0.22) 0px, transparent 42%);
+    radial-gradient(at 8% 0%, rgba(141, 191, 103, 0.18) 0px, transparent 46%),
+    radial-gradient(at 94% 8%, rgba(245, 198, 107, 0.24) 0px, transparent 42%);
   color: var(--color-body);
-  font-family: "Noto Sans", "Noto Sans Tamil", "Noto Sans Malayalam", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--font-sans, "Plus Jakarta Sans", "Noto Sans", "Noto Sans Tamil", "Noto Sans Malayalam", system-ui, -apple-system, sans-serif);
   -webkit-font-smoothing: antialiased;
 }
 
 .bg-radiant-sunrise {
-  background: linear-gradient(135deg, #286344 0%, #367b54 48%, #8dbf67 100%);
+  background: linear-gradient(135deg, #173e2a 0%, #286344 45%, #559660 100%);
 }
 
 .bg-radiant-warm {
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(247, 250, 244, 0.92) 55%, rgba(245, 198, 107, 0.24) 100%);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.98) 0%, rgba(246, 250, 243, 0.95) 62%, rgba(245, 198, 107, 0.16) 100%);
+}
+
+.bg-glass-panel {
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(14px);
 }
 
 .tabular-nums {

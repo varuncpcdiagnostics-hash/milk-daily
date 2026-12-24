@@ -290,6 +290,7 @@ export class MilkApiClient {
   createSubscription(input: {
     variantId: string;
     frequency?: 'DAILY' | 'ALTERNATE' | 'SELECTED_DAYS' | 'WEEKLY';
+    weekdays?: number[];
     quantity: number;
     pin?: string;
   }) {
@@ -297,6 +298,27 @@ export class MilkApiClient {
       method: 'POST',
       body: JSON.stringify(input),
     });
+  }
+
+  setSubscriptionOverride(
+    subscriptionId: string,
+    serviceDate: string,
+    input: { quantity: number; reason?: string }
+  ) {
+    return this.request<{ id: string; date: string; quantity: number }>(
+      `/subscriptions/${encodeURIComponent(subscriptionId)}/overrides/${encodeURIComponent(serviceDate)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(input),
+      }
+    );
+  }
+
+  deleteSubscriptionOverride(subscriptionId: string, serviceDate: string) {
+    return this.request<{ restored: boolean }>(
+      `/subscriptions/${encodeURIComponent(subscriptionId)}/overrides/${encodeURIComponent(serviceDate)}`,
+      { method: 'DELETE' }
+    );
   }
 
   getSubscriptionCalendar(subscriptionId: string) {

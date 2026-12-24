@@ -8,6 +8,7 @@ import { writeAuditLog } from '@/services/audit.service';
 const createSubSchema = z.object({
   variantId: z.string().uuid(),
   frequency: z.enum(['DAILY', 'ALTERNATE', 'SELECTED_DAYS', 'WEEKLY']).default('DAILY'),
+  weekdays: z.array(z.coerce.number().int().min(0).max(6)).default([]),
   quantity: z.coerce.number().int().min(1).max(20),
   pin: z.string().regex(/^\d{6}$/).default('600024'),
   addressLine1: z.string().trim().min(3).max(200).optional(),
@@ -107,7 +108,7 @@ export async function POST(req: Request) {
               effectiveFrom: new Date(startIso),
               frequency: body.frequency,
               anchorDate: new Date(startIso),
-              weekdays: [],
+              weekdays: body.weekdays,
               quantity: body.quantity,
             },
           },
