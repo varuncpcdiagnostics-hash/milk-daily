@@ -1,30 +1,39 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatInrPaise, t } from '@milk/i18n';
-import { getAccessToken } from '../src/api';
-
-const API_BASE = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'http://localhost:3000/api/v1';
+import { customerApi, getAccessToken } from '../src/api';
 
 export default function WalletTab() {
   const [balancePaise, setBalancePaise] = useState('0');
   const [ledger, setLedger] = useState<Array<{ id: string; type: string; deltaBalance: string; createdAt: string }>>([]);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const loadWallet = useCallback(async () => {
     const token = await getAccessToken();
     if (!token) return;
-    const res = await fetch(`${API_BASE}/wallet`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const json = await res.json();
-    if (res.ok && json.data) {
-      setBalancePaise(json.data.balancePaise);
-      setLedger(json.data.ledger ?? []);
-    }
+    const res = await customerApi.getWallet();
+    setBalancePaise(res.data.balancePaise);
+    setLedger(res.data.ledger ?? []);
   }, []);
 
   useEffect(() => {
-    loadWallet();
+    loadWallet().catch(() => null);
   }, [loadWallet]);
+
+  async function handleTopUpIntent(amountPaise: number) {
+    setNotice(null);
+    const token = await getAccessToken();
+    if (!token) {
+      setNotice('Sign in on Profile tab to initiate wallet recharge.');
+      return;
+    }
+    try {
+      const intent = await customerApi.createPaymentIntent({ amountPaise });
+      setNotice(`Payment intent ${intent.data.providerOrderId} created (${intent.data.provider}).`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : 'Unable to start recharge.');
+    }
+  }
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
@@ -32,6 +41,21 @@ export default function WalletTab() {
         <Text style={styles.balanceLabel}>{t('en', 'nav.wallet')}</Text>
         <Text style={styles.balanceValue}>{formatInrPaise(balancePaise, 'en')}</Text>
       </View>
+
+      <View style={styles.topUpRow}>
+        <Pressable onPress={() => handleTopUpIntent(50000)} style={styles.topUpBtn}>
+          <Text style={styles.topUpText}>+ Add ₹500</Text>
+        </Pressable>
+        <Pressable onPress={() => handleTopUpIntent(100000)} style={styles.topUpBtn}>
+          <Text style={styles.topUpText}>+ Add ₹1,000</Text>
+        </Pressable>
+      </View>
+
+      {notice && (
+        <View style={styles.noticeBox}>
+          <Text style={styles.noticeText}>{notice}</Text>
+        </View>
+      )}
 
       <Pressable onPress={loadWallet} style={styles.refreshBtn}>
         <Text style={styles.refreshText}>{t('en', 'action.retry')}</Text>
@@ -52,6 +76,11 @@ const styles = StyleSheet.create({
   balanceCard: { backgroundColor: '#286344', borderRadius: 18, padding: 18, gap: 4 },
   balanceLabel: { color: '#F5C66B', fontSize: 12, fontWeight: '700' },
   balanceValue: { color: '#FFFFFF', fontSize: 26, fontWeight: '800' },
+  topUpRow: { flexDirection: 'row', gap: 10 },
+  topUpBtn: { flex: 1, backgroundColor: '#286344', borderRadius: 12, paddingVertical: 12, alignItems: 'center' },
+  topUpText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
+  noticeBox: { backgroundColor: '#EEF5EE', borderRadius: 12, padding: 10 },
+  noticeText: { color: '#286344', fontWeight: '700', fontSize: 12 },
   refreshBtn: { paddingVertical: 10, borderRadius: 12, borderWidth: 1, borderColor: '#286344', alignItems: 'center', backgroundColor: '#FFFFFF' },
   refreshText: { color: '#286344', fontWeight: '700', fontSize: 13 },
   row: { flexDirection: 'row', justifyContent: 'space-between', backgroundColor: '#FFFFFF', padding: 14, borderRadius: 14 },

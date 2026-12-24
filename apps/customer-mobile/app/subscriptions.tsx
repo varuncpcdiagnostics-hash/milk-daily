@@ -1,24 +1,24 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatInrPaise, t } from '@milk/i18n';
-import { getAccessToken } from '../src/api';
+import { customerApi, getAccessToken } from '../src/api';
 
-interface SubItem {
-  id: string;
-  state: string;
-  startDate: string;
-  productName: string;
-  sku: string;
-  pricePaise: string;
-  frequency: string;
-  quantity: number;
+function getNextEligibleDateIst(cutoffHour = 21): string {
+  const istMs = Date.now() + 330 * 60 * 1000;
+  const istNow = new Date(istMs);
+  const addDays = istNow.getUTCHours() >= cutoffHour ? 2 : 1;
+  const target = new Date(istMs + addDays * 24 * 60 * 60 * 1000);
+  return target.toISOString().slice(0, 10);
 }
 
-const API_BASE = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'http://localhost:3000/api/v1';
+type SubItem = Awaited<ReturnType<typeof customerApi.getSubscriptions>>['data'][number];
 
 export default function SubscriptionsTab() {
   const [subs, setSubs] = useState<SubItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [calendarSubId, setCalendarSubId] = useState<string | null>(null);
+  const [calendarDays, setCalendarDays] = useState<Array<{ serviceDate: string; eligible: boolean; effectiveQuantity: number }>>([]);
 
   const loadSubs = useCallback(async () => {
     setLoading(true);
@@ -28,19 +28,46 @@ export default function SubscriptionsTab() {
         setSubs([]);
         return;
       }
-      const res = await fetch(`${API_BASE}/subscriptions`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const json = await res.json();
-      if (res.ok && json.data) setSubs(json.data);
+      const res = await customerApi.getSubscriptions();
+      setSubs(res.data ?? []);
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    loadSubs();
+    loadSubs().catch(() => null);
   }, [loadSubs]);
+
+  async function handlePauseNextDay(subId: string) {
+    setNotice(null);
+    const nextDate = getNextEligibleDateIst(21);
+    try {
+      await customerApi.pauseSubscription(subId, {
+        fromDate: nextDate,
+        toDate: nextDate,
+        reason: 'Customer mobile quick pause',
+      });
+      setNotice(`Paused delivery on ${nextDate}.`);
+      await loadSubs();
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : t('en', 'error.cutoff', { date: nextDate, nextDate }));
+    }
+  }
+
+  async function handleToggleCalendar(subId: string) {
+    if (calendarSubId === subId) {
+      setCalendarSubId(null);
+      return;
+    }
+    try {
+      const res = await customerApi.getSubscriptionCalendar(subId);
+      setCalendarDays(res.data.days.slice(0, 7));
+      setCalendarSubId(subId);
+    } catch {
+      setNotice('Unable to load calendar preview.');
+    }
+  }
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
@@ -50,6 +77,12 @@ export default function SubscriptionsTab() {
           <Text style={styles.refreshText}>{t('en', 'action.retry')}</Text>
         </Pressable>
       </View>
+
+      {notice && (
+        <View style={styles.noticeBox}>
+          <Text style={styles.noticeText}>{notice}</Text>
+        </View>
+      )}
 
       {loading ? (
         <Text style={styles.body}>Loading subscriptions...</Text>
@@ -66,6 +99,24 @@ export default function SubscriptionsTab() {
               {s.frequency} · {s.quantity} pack(s) · From {s.startDate}
             </Text>
             <Text style={styles.price}>{formatInrPaise(s.pricePaise, 'en')}</Text>
+            <View style={styles.actionsRow}>
+              <Pressable onPress={() => handlePauseNextDay(s.id)} style={styles.secondaryBtn}>
+                <Text style={styles.secondaryText}>{t('en', 'action.pause')}</Text>
+              </Pressable>
+              <Pressable onPress={() => handleToggleCalendar(s.id)} style={styles.secondaryBtn}>
+                <Text style={styles.secondaryText}>7-Day Calendar</Text>
+              </Pressable>
+            </View>
+            {calendarSubId === s.id && (
+              <View style={styles.calendarRow}>
+                {calendarDays.map((d) => (
+                  <View key={d.serviceDate} style={[styles.calPill, !d.eligible && styles.calPillOff]}>
+                    <Text style={styles.calDate}>{d.serviceDate.slice(5)}</Text>
+                    <Text style={styles.calQty}>{d.eligible ? `${d.effectiveQuantity}x` : 'OFF'}</Text>
+                  </View>
+                ))}
+              </View>
+            )}
           </View>
         ))
       )}
@@ -79,11 +130,21 @@ const styles = StyleSheet.create({
   heading: { fontSize: 18, fontWeight: '700', color: '#286344' },
   refreshBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#286344' },
   refreshText: { fontSize: 12, fontWeight: '600', color: '#286344' },
+  noticeBox: { backgroundColor: '#EEF5EE', borderRadius: 12, padding: 10 },
+  noticeText: { color: '#286344', fontWeight: '700', fontSize: 12 },
   body: { fontSize: 14, color: '#20352B' },
-  card: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 14, gap: 6 },
+  card: { backgroundColor: '#FFFFFF', borderRadius: 16, padding: 14, gap: 8 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   title: { fontSize: 15, fontWeight: '700', color: '#20352B', flex: 1 },
   badge: { backgroundColor: '#EEF5EE', color: '#286344', fontSize: 11, fontWeight: '700', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8 },
   meta: { fontSize: 12, color: '#20352B' },
   price: { fontSize: 14, fontWeight: '700', color: '#286344' },
+  actionsRow: { flexDirection: 'row', gap: 8 },
+  secondaryBtn: { flex: 1, borderWidth: 1, borderColor: '#286344', borderRadius: 10, paddingVertical: 7, alignItems: 'center' },
+  secondaryText: { color: '#286344', fontWeight: '700', fontSize: 11 },
+  calendarRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingTop: 4 },
+  calPill: { backgroundColor: '#EEF5EE', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 4, alignItems: 'center' },
+  calPillOff: { backgroundColor: '#FEF3C7' },
+  calDate: { fontSize: 10, fontWeight: '700', color: '#20352B' },
+  calQty: { fontSize: 10, color: '#286344', fontWeight: '700' },
 });

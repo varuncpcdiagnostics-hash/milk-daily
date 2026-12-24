@@ -8,11 +8,12 @@ export interface OtpDispatchResult {
   mockHint?: string;
 }
 
-export async function dispatchOtp(_params: {
+export async function dispatchOtp(params: {
   phoneE164: string;
   purpose: OtpPurpose;
   locale?: Locale;
 }): Promise<OtpDispatchResult> {
+  void params;
   const env = getServerEnv();
 
   if (env.OTP_PROVIDER === 'mock') {

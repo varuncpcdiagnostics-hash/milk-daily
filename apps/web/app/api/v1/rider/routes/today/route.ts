@@ -53,6 +53,7 @@ export async function GET(req: Request) {
             landmark: d.order.address.landmark,
             items: d.order.items.map((i) => ({
               orderItemId: i.id,
+              variantId: i.variantId,
               sku: i.variant.sku,
               requestedQty: i.requestedQty,
               deliveredQty: i.deliveredQty,

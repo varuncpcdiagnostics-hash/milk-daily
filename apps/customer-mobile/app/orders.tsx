@@ -1,18 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatInrPaise, t } from '@milk/i18n';
-import { getAccessToken } from '../src/api';
+import { customerApi, getAccessToken } from '../src/api';
 
-interface OrderItem {
-  id: string;
-  orderNo: string;
-  serviceDate: string;
-  fulfillmentState: string;
-  paymentState: string;
-  totalPaise: string;
-}
-
-const API_BASE = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'http://localhost:3000/api/v1';
+type OrderItem = Awaited<ReturnType<typeof customerApi.getOrders>>['data'][number];
 
 export default function OrdersTab() {
   const [orders, setOrders] = useState<OrderItem[]>([]);
@@ -20,15 +11,12 @@ export default function OrdersTab() {
   const loadOrders = useCallback(async () => {
     const token = await getAccessToken();
     if (!token) return;
-    const res = await fetch(`${API_BASE}/orders`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const json = await res.json();
-    if (res.ok && json.data) setOrders(json.data);
+    const res = await customerApi.getOrders();
+    setOrders(res.data ?? []);
   }, []);
 
   useEffect(() => {
-    loadOrders();
+    loadOrders().catch(() => null);
   }, [loadOrders]);
 
   return (

@@ -183,4 +183,288 @@ export class MilkApiClient {
   listAuditLogs() {
     return this.request<AuditLogDto[]>('/admin/audit-logs');
   }
+
+  // --- Phases 2-8 Customer SDK ---
+
+  getAddresses() {
+    return this.request<
+      Array<{
+        id: string;
+        line1: string;
+        pin: string;
+        city: string;
+        isDefault: boolean;
+        serviceArea?: { id: string; name: string; cutoffLocal: string } | null;
+      }>
+    >('/addresses');
+  }
+
+  createAddress(input: {
+    line1: string;
+    pin: string;
+    city?: string;
+    state?: string;
+    landmark?: string;
+    isDefault?: boolean;
+  }) {
+    return this.request<{ id: string; line1: string; pin: string }>('/addresses', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  getCart() {
+    return this.request<{
+      id: string;
+      items: Array<{ id: string; variantId: string; qty: number; intent: string }>;
+    } | null>('/cart');
+  }
+
+  upsertCartItem(input: {
+    variantId: string;
+    qty: number;
+    intent?: 'ONE_TIME' | 'SUBSCRIPTION';
+    addressId?: string;
+  }) {
+    return this.request<{
+      id: string;
+      items: Array<{ id: string; variantId: string; qty: number; intent: string }>;
+    }>('/cart', {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    });
+  }
+
+  createCheckoutQuote(input: {
+    couponCode?: string;
+    addressId?: string;
+    items?: Array<{ variantId: string; qty: number }>;
+  }) {
+    return this.request<{
+      quoteId: string;
+      expiresAt: string;
+      nextEligibleDate: string;
+      subtotalPaise: string;
+      discountPaise: string;
+      taxPaise: string;
+      totalPaise: string;
+    }>('/checkout/quote', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  confirmCheckout(
+    input: { quoteId: string; paymentMode?: 'PREPAID' | 'GATEWAY' },
+    idempotencyKey: string
+  ) {
+    return this.request<{
+      orderId: string;
+      orderNo: string;
+      serviceDate: string;
+      totalPaise: string;
+    }>('/checkout/confirm', {
+      method: 'POST',
+      idempotencyKey,
+      body: JSON.stringify(input),
+    });
+  }
+
+  getSubscriptions() {
+    return this.request<
+      Array<{
+        id: string;
+        state: string;
+        startDate: string;
+        sku: string;
+        productName: string;
+        packSize: number;
+        unit: string;
+        pricePaise: string;
+        frequency: string;
+        quantity: number;
+      }>
+    >('/subscriptions');
+  }
+
+  createSubscription(input: {
+    variantId: string;
+    frequency?: 'DAILY' | 'ALTERNATE' | 'SELECTED_DAYS' | 'WEEKLY';
+    quantity: number;
+    pin?: string;
+  }) {
+    return this.request<{ id: string; state: string; startDate: string }>('/subscriptions', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  getSubscriptionCalendar(subscriptionId: string) {
+    return this.request<{
+      subscriptionId: string;
+      days: Array<{
+        serviceDate: string;
+        eligible: boolean;
+        effectiveQuantity: number;
+        reason: string;
+      }>;
+    }>(`/subscriptions/${encodeURIComponent(subscriptionId)}/calendar`);
+  }
+
+  pauseSubscription(
+    subscriptionId: string,
+    input: { fromDate: string; toDate: string; reason?: string }
+  ) {
+    return this.request<{ id: string; fromDate: string; toDate: string }>(
+      `/subscriptions/${encodeURIComponent(subscriptionId)}/pauses`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+  }
+
+  getOrders() {
+    return this.request<
+      Array<{
+        id: string;
+        orderNo: string;
+        serviceDate: string;
+        fulfillmentState: string;
+        paymentState: string;
+        totalPaise: string;
+      }>
+    >('/orders');
+  }
+
+  getWallet() {
+    return this.request<{
+      balancePaise: string;
+      reservedPaise?: string;
+      ledger: Array<{ id: string; type: string; deltaBalance: string; createdAt: string }>;
+    }>('/wallet');
+  }
+
+  createPaymentIntent(input: { amountPaise: number; orderId?: string; invoiceId?: string }) {
+    return this.request<{
+      paymentId: string;
+      provider: string;
+      providerOrderId: string;
+      amountPaise: string;
+      currency: string;
+    }>('/payments/intents', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  getTickets() {
+    return this.request<
+      Array<{ id: string; subject: string; category: string; status: string }>
+    >('/tickets');
+  }
+
+  createTicket(input: {
+    subject: string;
+    category?: 'MISSED_DELIVERY' | 'SPOILAGE' | 'BILL_ISSUE' | 'OTHER';
+    body: string;
+  }) {
+    return this.request<{ id: string; subject: string; status: string }>('/tickets', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  getReferrals() {
+    return this.request<{
+      referralCode: string | null;
+      referrals: Array<{ id: string; status: string; rewardPaise: string }>;
+    }>('/referrals');
+  }
+
+  applyReferral(code: string) {
+    return this.request<{ id: string; status: string }>('/referrals', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    });
+  }
+
+  // --- Phases 2-8 Rider SDK ---
+
+  getRiderRoutesToday() {
+    return this.request<{
+      businessDate: string;
+      runs: Array<{
+        id: string;
+        runNo: string;
+        routeName: string;
+        serviceDate: string;
+        state: string;
+        manifestVersion: number;
+        stops: Array<{
+          deliveryId: string;
+          stopSequence: number;
+          state: string;
+          orderNo: string;
+          customerName: string;
+          addressLine1: string;
+          pin: string;
+          landmark?: string | null;
+          items: Array<{
+            orderItemId: string;
+            variantId: string;
+            sku: string;
+            requestedQty: number;
+            deliveredQty: number;
+          }>;
+        }>;
+      }>;
+    }>('/rider/routes/today');
+  }
+
+  confirmDeliveryStop(
+    deliveryId: string,
+    input: {
+      operationId: string;
+      manifestVersion?: number;
+      deviceAt: string;
+      status: 'DELIVERED' | 'PARTIAL' | 'FAILED';
+      notes?: string;
+      items: Array<{
+        orderItemId: string;
+        deliveredQty: number;
+        failedQty: number;
+        reason?: string;
+      }>;
+    }
+  ) {
+    return this.request<{ idempotent: boolean; state: string; operationId: string }>(
+      `/rider/deliveries/${encodeURIComponent(deliveryId)}/confirm`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }
+    );
+  }
+
+  syncRiderOperations(
+    operations: Array<{
+      operationId: string;
+      eventType: 'CONFIRM_DELIVERY' | 'BOTTLE_RETURN' | 'CASH_COLLECTION';
+      deliveryId: string;
+      deviceAt: string;
+      payload: Record<string, unknown>;
+    }>
+  ) {
+    return this.request<{
+      results: Array<{
+        operationId: string;
+        status: 'APPLIED' | 'IDEMPOTENT' | 'CONFLICT';
+        error?: string;
+      }>;
+    }>('/rider/sync', {
+      method: 'POST',
+      body: JSON.stringify({ operations }),
+    });
+  }
 }
